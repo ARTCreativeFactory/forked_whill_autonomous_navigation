@@ -22,6 +22,7 @@ def generate_launch_description():
         condition=LaunchConfigurationEquals('localization_mode', 'slam'),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'odom_to_base_link_impl': LaunchConfiguration('odom_to_base_link_impl'),
         }.items(),
     )
 
@@ -33,6 +34,7 @@ def generate_launch_description():
         condition=LaunchConfigurationEquals('localization_mode', 'ekf'),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'odom_to_base_link_impl': LaunchConfiguration('odom_to_base_link_impl'),
         }.items(),
     )
 
@@ -55,6 +57,10 @@ def generate_launch_description():
             choices=['slam', 'ekf'],
         ),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument(
+            'odom_to_base_link_impl', default_value='python',
+            choices=['python', 'cpp'],
+        ),
         DeclareLaunchArgument('prior_3d_map'),
 
         slam,
