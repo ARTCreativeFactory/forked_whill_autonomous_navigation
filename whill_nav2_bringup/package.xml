@@ -8,6 +8,10 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <depend>eigen3_cmake_module</depend>
+  <depend>eigen</depend>
+  <depend>rclcpp</depend>
+
   <!-- Autonomous Navigation Components -->
   <exec_depend>cmd_vel_watchdog</exec_depend>
   <exec_depend>lidar_obstacle_filter</exec_depend>
@@ -25,6 +29,8 @@
   <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>tf2_ros</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <!-- Python Libraries -->
   <exec_depend>python3-numpy</exec_depend>
