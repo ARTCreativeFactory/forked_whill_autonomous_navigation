@@ -150,6 +150,9 @@ ros2 launch whill_nav2_bringup autonomous_navigation.launch.py \
   prior_3d_map:=<PRIOR_MAP_PATH>
 ```
 
+`localization_mode:=ekf`ではwheel odometryとIMU filterをrobot_localizationへ入力し、
+`odom_to_base_link`を起動しない。そのため`odom_to_base_link_impl`の比較試験はSLAM構成で行う。
+
 - 単位姿勢、任意姿勢、quaternion符号反転、非正規化、ゼロ、NaN/Inf
 - lever armがゼロおよび非ゼロ
 - linear/angular velocity変換

@@ -51,6 +51,9 @@ static TFキャッシュは、対象変換が運用構成で`/tf_static`から�
 - lever arm、速度、quaternion、共分散、暫定twist covarianceのgtest
 - Python版を既定値として維持する`odom_to_base_link_impl:=python|cpp`切替
 
+`odom_to_base_link`はFAST-LIO2を使うSLAM経路だけで起動する。fork元の変更により、EKF経路は
+wheel odometry、IMU filter、robot_localizationを使用するため、この実装切替の対象外である。
+
 未実施:
 
 - Python参照値と36要素すべてを直接比較する差分fixture
