@@ -151,6 +151,7 @@ def generate_launch_description():
             ])
         ),
         launch_arguments={
+            'localization_mode': LaunchConfiguration('localization_mode'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
             'prior_3d_map': LaunchConfiguration('prior_3d_map'),
             'odom_to_base_link_impl': LaunchConfiguration('odom_to_base_link_impl'),
@@ -304,7 +305,7 @@ def generate_launch_description():
             description='Launch RViz',
         ),
 
-                DeclareLaunchArgument(
+        DeclareLaunchArgument(
             'prior_2d_map',
             description='Absolute path to 2D occupancy grid map YAML',
         ),
@@ -321,20 +322,10 @@ def generate_launch_description():
         ),
 
         DeclareLaunchArgument(
-            'ouster_filter_impl', default_value='python',
-            choices=['python', 'cpp'],
-        ),
-        DeclareLaunchArgument(
-            'urg_front_filter_impl', default_value='python',
-            choices=['python', 'cpp'],
-        ),
-        DeclareLaunchArgument(
-            'urg_side_filter_impl', default_value='python',
-            choices=['python', 'cpp'],
-        ),
-        DeclareLaunchArgument(
-            'odom_to_base_link_impl', default_value='python',
-            choices=['python', 'cpp'],
+            'localization_mode',
+            default_value='slam',
+            choices=['slam', 'ekf'],
+            description='Local odometry estimation method',
         ),
 
         system_status_announcer,
