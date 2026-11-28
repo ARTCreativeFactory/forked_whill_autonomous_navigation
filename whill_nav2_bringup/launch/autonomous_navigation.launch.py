@@ -106,6 +106,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'ouster_filter_impl': LaunchConfiguration('ouster_filter_impl'),
         }.items(),
     )
 
@@ -119,6 +120,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'urg_front_filter_impl': LaunchConfiguration('urg_front_filter_impl'),
         }.items(),
     )
 
@@ -132,6 +134,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'urg_side_filter_impl': LaunchConfiguration('urg_side_filter_impl'),
         }.items(),
     )
 
@@ -150,6 +153,7 @@ def generate_launch_description():
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
             'prior_3d_map': LaunchConfiguration('prior_3d_map'),
+            'odom_to_base_link_impl': LaunchConfiguration('odom_to_base_link_impl'),
         }.items(),
     )
 
@@ -314,6 +318,23 @@ def generate_launch_description():
             'use_sim_time',
             default_value='false',
             description='Use simulation clock',
+        ),
+
+        DeclareLaunchArgument(
+            'ouster_filter_impl', default_value='python',
+            choices=['python', 'cpp'],
+        ),
+        DeclareLaunchArgument(
+            'urg_front_filter_impl', default_value='python',
+            choices=['python', 'cpp'],
+        ),
+        DeclareLaunchArgument(
+            'urg_side_filter_impl', default_value='python',
+            choices=['python', 'cpp'],
+        ),
+        DeclareLaunchArgument(
+            'odom_to_base_link_impl', default_value='python',
+            choices=['python', 'cpp'],
         ),
 
         system_status_announcer,
