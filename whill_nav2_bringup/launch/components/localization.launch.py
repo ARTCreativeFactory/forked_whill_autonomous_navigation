@@ -33,7 +33,6 @@ def generate_launch_description():
         condition=LaunchConfigurationEquals('localization_mode', 'ekf'),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
-            'odom_to_base_link_impl': LaunchConfiguration('odom_to_base_link_impl'),
         }.items(),
     )
 
