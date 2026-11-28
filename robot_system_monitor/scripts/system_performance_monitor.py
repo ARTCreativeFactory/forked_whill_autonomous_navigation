@@ -24,9 +24,13 @@ PROCESS_PATTERNS = {
     'fast_lio2': ('laser_mapping', 'lasermapping', 'fastlio_mapping', 'fast_lio'),
     'lidar_localization': ('lidar_localization_node',),
     'ouster_driver': ('os_sensor', 'ouster_sensor', 'ouster_driver'),
-    'ouster_obstacle_filter': ('ouster_obstacle_filter.py',),
-    'urg_front_obstacle_filter': ('urg_front_obstacle_filter.py',),
-    'urg_side_obstacle_filter': ('urg_side_obstacle_filter.py',),
+    'ouster_obstacle_filter': (
+        'ouster_obstacle_filter.py', 'ouster_obstacle_filter_cpp'),
+    'urg_front_obstacle_filter': (
+        'urg_front_obstacle_filter.py', 'urg_front_obstacle_filter_cpp'),
+    'urg_side_obstacle_filter': (
+        'urg_side_obstacle_filter.py', 'urg_side_obstacle_filter_cpp'),
+    'odom_to_base_link': ('odom_to_base_link.py', 'odom_to_base_link_cpp'),
     'cmd_vel_watchdog': ('cmd_vel_watchdog.py',),
 }
 
