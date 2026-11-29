@@ -142,8 +142,13 @@ class GlobalPlanner(Node):
         live_costmap = self.parameters('/global_costmap/global_costmap', list(expected_costmap))
         for expected, actual in ((expected_planner, live_planner), (expected_costmap, live_costmap)):
             for key, value in expected.items():
-                if actual.get(key) != value:
-                    raise ValueError(f'Live parameter differs: {key}: {actual.get(key)!r} != {value!r}')
+                live_value = actual.get(key)
+                if type(value) is float and type(live_value) is float:
+                    matches = math.isclose(live_value, value, rel_tol=1e-7, abs_tol=1e-9)
+                else:
+                    matches = type(live_value) is type(value) and live_value == value
+                if not matches:
+                    raise ValueError(f'Live parameter differs: {key}: {live_value!r} != {value!r}')
         lattice = Path(live_planner['GridBased.lattice_filepath']).resolve(strict=True)
         # Record the effective file rather than the (possibly PC-specific) YAML path.
         return {'planner': live_planner, 'global_costmap': live_costmap,
@@ -270,8 +275,10 @@ def main():
         grid = load_grid_map(map_file)
         footprint = load_footprint(params_file)
         config = yaml.safe_load(params_file.read_text())
-        report.update(map_image=str(grid.image_path), map_resolution_m=grid.resolution,
-                      inputs_sha256={key: sha256(report[key]) for key in ('route', 'map_yaml', 'map_image', 'nav2_params')})
+        report.update(map_image=str(grid.image_path), map_resolution_m=grid.resolution)
+        report['inputs_sha256'] = {
+            key: sha256(report[key]) for key in ('route', 'map_yaml', 'map_image', 'nav2_params')
+        }
         rclpy.init()
         initialized = True
         node = GlobalPlanner(args)

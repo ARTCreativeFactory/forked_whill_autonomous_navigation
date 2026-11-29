@@ -61,3 +61,24 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --initial-speed-limit 0.25 \
   --control-point-tolerance 0.25
 ```
+
+---
+
+## 大域経路の事前生成
+
+大域経路生成用Launchの起動
+```bash
+ros2 launch whill_nav2_bringup global_planning.launch.py \
+  prior_2d_map:="/path/to/map.yaml" \
+  use_rviz:=true
+```
+
+大域経路の生成
+```bash
+ros2 run nav2_waypoint_tools global_route_planner.py \
+  --route "/path/to/waypoints.yaml" \
+  --map-yaml "/path/to/map.yaml" \
+  --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
+  --output-dir "/path/to/data/planning_results/$(date +%Y%m%d_%H%M%S)" \
+  --hold
+```
