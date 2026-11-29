@@ -26,6 +26,8 @@ import yaml
 
 from trajectory_waypoint_navigator import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
+from saved_global_route import load_saved_route, verify_static_path, make_path, verify_live_configuration, send_path, digest
+from route_recovery import RouteRecovery, may_skip, join_paths
 from route_watchdog_client import WatchdogClient
 from route_health_monitor import (
     LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
@@ -342,7 +344,14 @@ def parse_args():
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--plan-preview', action='store_true', help='Ask Nav2 Planner for each segment, no motion')
-    parser.add_argument('--execute', action='store_true', help='Actually send NavigateToPose and Spin goals')
+    parser.add_argument('--global-route-dir', type=Path, help='Complete evaluated route directory (report.yaml, path.csv)')
+    parser.add_argument('--start-yaw-tolerance-deg', type=float, default=45.0, help='Initial heading tolerance for saved route')
+    parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
+    parser.add_argument('--recovery-wait', type=float, default=5.0, help='Wait between obstacle checks [s]')
+    parser.add_argument('--recovery-attempts', type=int, default=2, help='Maximum recovery attempts per target')
+    parser.add_argument('--max-consecutive-skips', type=int, default=3)
+    parser.add_argument('--recovery-max-offset', type=float, default=0.50, help='Maximum live pose offset from saved reference [m]')
+    parser.add_argument('--execute', action='store_true', help='Actually send navigation or FollowPath and Spin goals')
     parser.add_argument('--route-control', action='store_true', help='Enable attributed route control with watchdog')
     parser.add_argument('--initial-speed-limit', type=float, default=0.25, help='Initial route speed limit [m/s]')
     parser.add_argument('--control-point-tolerance', type=float, default=0.25, help='Position tolerance for attributed waypoints [m]')
@@ -359,6 +368,19 @@ def parse_args():
         parser.error('Invalid clearance')
     if not 0.0 < args.yaw_tolerance_deg <= 180:
         parser.error('Invalid yaw tolerance')
+    if not 0.0 < args.start_yaw_tolerance_deg <= 180:
+        parser.error('Invalid start yaw tolerance')
+    if args.enable_route_recovery and (args.global_route_dir is None or not args.execute or not args.route_control):
+        parser.error('Recovery requires saved route execution with --route-control')
+    if (not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60
+            or not 1 <= args.recovery_attempts <= 5 or not 0 <= args.max_consecutive_skips <= 10
+            or not math.isfinite(args.recovery_max_offset) or not 0 < args.recovery_max_offset <= 0.50):
+        parser.error('Invalid recovery bounds')
+    if args.global_route_dir is not None:
+        if args.plan_preview:
+            parser.error('--global-route-dir and --plan-preview are mutually exclusive')
+        if args.execute and not args.route_control:
+            parser.error('Saved route execution requires --route-control')
     if args.route_control and not args.execute:
         parser.error('--route-control requires --execute')
     if args.plan_preview and args.execute:
@@ -385,6 +407,21 @@ def main():
     grid = load_grid_map(map_file)
     footprint = load_footprint(params_file)
     filtered, skipped = filter_unsafe_route(route, grid, footprint, args.clearance)
+    saved = None
+    saved_metadata = None
+    if args.global_route_dir is not None:
+        if skipped:
+            raise ValueError('A saved route cannot skip newly unsafe waypoints; regenerate the plan')
+        directory = args.global_route_dir.expanduser().resolve(strict=True)
+        saved = load_saved_route(directory, route, args.route, map_file, grid.image_path, params_file)
+        print('Checking static clearance along the saved route (unknown cells are obstacles)...', flush=True)
+        verify_static_path(saved, grid, footprint, args.clearance)
+        log = (args.results_file or args.route.expanduser().with_suffix('.results.yaml')).expanduser().resolve()
+        if args.execute and (log.exists() or log.is_relative_to(directory) or log in {map_file, grid.image_path.resolve(), params_file, args.route.expanduser().resolve()}):
+            raise ValueError('Choose a new --results-file outside the planning directory')
+        saved_metadata = {'directory': str(directory), 'report_sha256': digest(directory / 'report.yaml'),
+                          'path_sha256': digest(directory / 'path.csv')}
+        print(f'Saved route validated: {len(saved)} segments; no runtime global replanning')
     print(f'Route: {len(route.waypoints)} points; map-safe: {len(filtered.waypoints)}; skipped: {len(skipped)}')
     for entry in skipped:
         print(f'  SKIP {entry["id"]}: {entry["reason"]}')
@@ -394,7 +431,10 @@ def main():
               f'required={not wp.skippable}, yaw_required={wp.orientation_required}, '
               f'wait={wp.wait_time_sec:g} s, speed={speed}')
     if not args.plan_preview and not args.execute:
-        print('OFFLINE PREVIEW ONLY. Add --plan-preview to query Nav2, --execute to move the robot.')
+        if saved is not None:
+            print('SAVED ROUTE CHECK ONLY: no ROS actions or motion commands sent')
+        else:
+            print('OFFLINE PREVIEW ONLY. Add --plan-preview to query Nav2, --execute to move the robot.')
         return 0
     if args.execute:
         controller_params = check_position_goal_checker(params_file)
@@ -441,7 +481,11 @@ def main():
         if events is not None:
             events.publish_status()
         if args.execute:
-            nav.waitUntilNav2Active(localizer='map_server')
+            if saved is not None:
+                nav.waitUntilNav2Active(navigator='controller_server', localizer='map_server')
+                verify_live_configuration(nav, map_file, params_file)
+            else:
+                nav.waitUntilNav2Active(localizer='map_server')
             wait_for_gate(nav, gate)
         else:
             nav.waitUntilNav2Active(navigator='planner_server', localizer='map_server')
@@ -450,7 +494,11 @@ def main():
         accepted = []
         previous = None
         start_index = 0
-        if not args.execute:
+        if saved is not None:
+            accepted = [(w, make_pose(nav, w, route_heading(filtered, i)))
+                        for i, w in enumerate(filtered.waypoints)]
+            start_index = len(filtered.waypoints)  # no ComputePathToPose calls
+        elif not args.execute:
             first = filtered.waypoints[0]
             previous = make_pose(nav, first, route_heading(filtered, 0))
             accepted.append((first, previous))
@@ -501,6 +549,31 @@ def main():
             wait_for_gate(nav, gate)
             wait_stopped(nav, gate, motion)
 
+        recovery = None
+        carry = None
+        consecutive_skips = 0
+        if saved is not None:
+            if args.enable_route_recovery:
+                recovery = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
+                gate.extra_gates += (*recovery.sensor_gates, recovery)
+                wait_for_gate(nav, gate)
+                wait_stopped(nav, gate, motion)
+                recovery.snapshot(gate, motion, watchdog)
+            from types import SimpleNamespace
+            from nav_msgs.msg import Path as NavPath
+            from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
+            qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                             reliability=ReliabilityPolicy.RELIABLE)
+            route_pub = nav.create_publisher(NavPath, '/saved_global_route', qos)
+            segment_pub = nav.create_publisher(NavPath, '/saved_global_segment', qos)
+            route_pub.publish(make_path(nav, [p for segment in saved.values() for p in segment]))
+            first = filtered.waypoints[0]
+            verify_control_point(nav, tf_buffer, first, args.control_point_tolerance)
+            start_pose = next(iter(saved.values()))[0]
+            verify_control_point(nav, tf_buffer, SimpleNamespace(id=first.id, x=start_pose[0], y=start_pose[1]), args.control_point_tolerance)
+            if abs(normalized_angle(robot_yaw(tf_buffer) - start_pose[2])) > math.radians(args.start_yaw_tolerance_deg):
+                raise RuntimeError('Initial yaw differs from saved path; manually align before starting')
+
         events.send('started')
         accepted_by_id = {w.id: (w, pose) for w, pose in accepted}
         for original in route.waypoints:
@@ -511,30 +584,93 @@ def main():
             w, pose = accepted_by_id[original.id]
             events.set_phase('planning', w.id)
             require_healthy(gate, 'Route health check failed before goal')
-            # Update pose stamp and re-plan from live pose before each goal.
-            pose.header.stamp = nav.get_clock().now().to_msg()
-            planned = nav.getPath(pose, pose, use_start=False)
-            if planned is None or not planned.poses:
-                if w.skippable:
-                    results.append({'id': w.id, 'status': 'skipped', 'reason': 'live_planner'})
-                    events.send('skipped', w.id, 'live_planner')
-                    continue
-                raise RuntimeError(f'Live path unavailable to required {w.id}')
-            state = 'failed'
-            for attempt in range(args.max_retries + 1):
-                require_healthy(gate, 'Route health check failed before goal')
-                if attempt > 0:
-                    events.send('retrying', w.id)
+            if saved is not None:
+                if w.id == filtered.waypoints[0].id:
+                    # Anchor is already occupied; still process its attributes below.
+                    state = 'succeeded'
+                else:
+                    points = saved[w.id]
+                    watchdog.set_hold(True)
+                    if not motion.stopped():
+                        wait_stopped(nav, gate, motion)
+                    if carry is not None:
+                        # Carry contains the untraversed suffix to the skipped goal.
+                        # Do not jump to that goal or invent a straight connection.
+                        points = join_paths(carry, points)
+                        points = recovery.remaining(points, gate, motion, watchdog)
+                    else:
+                        x, y, _ = points[0]
+                        verify_control_point(nav, tf_buffer, SimpleNamespace(id=f'{w.id}:start', x=x, y=y), args.control_point_tolerance)
+
+                    def follow_reference(reference):
+                        if len(reference) < 2:
+                            raise RuntimeError('Remaining reference has fewer than two poses')
+                        require_healthy(gate, 'Health check failed before FollowPath')
+                        path = make_path(nav, reference)
+                        segment_pub.publish(path)
+                        send_path(nav, path, controller_params['goal_checker_plugins'][0])
+                        release_for_task(nav, gate, watchdog)
+                        events.set_phase('navigating', w.id)
+                        outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
+                        wait_stopped(nav, gate, motion)
+                        # External cancellation or an unrecognized result is not
+                        # an obstacle failure. A timeout has confirmed cancellation.
+                        if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
+                            raise RuntimeError('Unexpected FollowPath terminal result; stopped')
+                        return outcome
+
+                    state = follow_reference(points)
+                    if state != 'succeeded' and recovery is not None:
+                        target = (w.x, w.y, saved[w.id][-1][2])
+                        blocked_count = int(recovery.target_blocked(target, gate, motion, watchdog))
+                        for attempt in range(args.recovery_attempts):
+                            events.send('retrying', w.id, reason='mppi_reference_retry')
+                            recovery.wait(args.recovery_wait, gate, motion, watchdog)
+                            blocked = recovery.target_blocked(target, gate, motion, watchdog)
+                            blocked_count = blocked_count+1 if blocked else 0
+                            if blocked:
+                                continue  # do not drive toward an occupied target
+                            points = recovery.remaining(points, gate, motion, watchdog)
+                            state = follow_reference(points)
+                            if state == 'succeeded':
+                                break
+                            blocked_count = int(recovery.target_blocked(target, gate, motion, watchdog))
+                        if state != 'succeeded' and may_skip(w, consecutive_skips, args.max_consecutive_skips, blocked_count >= 2):
+                            carry = recovery.remaining(points, gate, motion, watchdog)
+                            consecutive_skips += 1
+                            results.append({'id': w.id, 'status': 'skipped', 'reason': 'persistent_goal_obstacle'})
+                            events.send('skipped', w.id, 'persistent_goal_obstacle')
+                            continue
+                    if state != 'succeeded':
+                        raise RuntimeError(f'Saved segment to {w.id} failed: {state}; stopped')
+                    carry = None
+                    consecutive_skips = 0
+                verify_control_point(nav, tf_buffer, w, args.control_point_tolerance)
+            else:
+                # Update pose stamp and re-plan from live pose before each goal.
                 pose.header.stamp = nav.get_clock().now().to_msg()
-                if not nav.goToPose(pose):
-                    state = 'rejected'
-                    break
-                release_for_task(nav, gate, watchdog)
-                events.set_phase('navigating', w.id)
-                state = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
-                print(f'{w.id}: attempt {attempt+1} -> {state}')
-                if state == 'succeeded':
-                    break
+                planned = nav.getPath(pose, pose, use_start=False)
+                if planned is None or not planned.poses:
+                    if w.skippable:
+                        results.append({'id': w.id, 'status': 'skipped', 'reason': 'live_planner'})
+                        events.send('skipped', w.id, 'live_planner')
+                        continue
+                    raise RuntimeError(f'Live path unavailable to required {w.id}')
+                state = 'failed'
+                for attempt in range(args.max_retries + 1):
+                    require_healthy(gate, 'Route health check failed before goal')
+                    if attempt > 0:
+                        events.send('retrying', w.id)
+                    pose.header.stamp = nav.get_clock().now().to_msg()
+                    if not nav.goToPose(pose):
+                        state = 'rejected'
+                        break
+                    release_for_task(nav, gate, watchdog)
+                    events.set_phase('navigating', w.id)
+                    state = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
+                    print(f'{w.id}: attempt {attempt+1} -> {state}')
+                    if state == 'succeeded':
+                        break
             if state == 'succeeded' and w.orientation_required:
                 events.set_phase('aligning', w.id)
                 if watchdog is not None:
@@ -552,6 +688,13 @@ def main():
                     print(f'Yaw verification unavailable: {error}', file=sys.stderr)
                 if not rotated:
                     state = 'yaw_failed'
+            if saved is not None:
+                if state != 'succeeded':
+                    raise RuntimeError(f'Saved route waypoint {w.id} failed: {state}')
+                if w.orientation_required:
+                    watchdog.set_hold(True)
+                    wait_stopped(nav, gate, motion)
+                    verify_control_point(nav, tf_buffer, w, args.control_point_tolerance)
             if state == 'succeeded':
                 control_point = (
                     w.wait_time_sec > 0.0
@@ -634,6 +777,8 @@ def main():
             log = args.results_file or args.route.expanduser().with_suffix('.results.yaml')
             report = {'timestamp_utc': datetime.now(timezone.utc).isoformat(),
                       'route': str(args.route), 'results': results}
+            if saved_metadata is not None:
+                report['saved_global_route'] = saved_metadata
             log = Path(log).expanduser().resolve()
             # Result file must never overwrite route or source map.
             if log not in {args.route.expanduser().resolve(), map_file}:

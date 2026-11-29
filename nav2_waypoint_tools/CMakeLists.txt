@@ -20,6 +20,8 @@ install(PROGRAMS
 install(FILES
   scripts/waypoint_route_core.py
   scripts/global_route_evaluation.py
+  scripts/saved_global_route.py
+  scripts/route_recovery.py
   scripts/route_watchdog_client.py
   scripts/route_health_monitor.py
   scripts/route_progress.py
