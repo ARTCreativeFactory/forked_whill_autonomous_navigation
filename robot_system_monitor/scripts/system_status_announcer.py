@@ -25,6 +25,7 @@ from std_msgs.msg import String
 from whill_msgs.msg import ModelCr2State
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from ament_index_python.packages import get_package_share_directory
+from topic_metrics import SHARED, TopicMetrics, observe
 
 
 NAV2_LIFECYCLE_NODES = (
@@ -275,6 +276,7 @@ class SystemStatusAnnouncer(Node):
         self.last_messages = {
             name: None for name in self.feed_messages
         }
+        self.topic_metrics = {name: TopicMetrics() for name in SHARED}
         self.feed_states = {
             name: 'waiting' for name in self.feed_messages
         }
@@ -306,25 +308,25 @@ class SystemStatusAnnouncer(Node):
             self.create_subscription(
                 PointCloud2,
                 '/ouster/points',
-                lambda msg: self.mark('ouster'),
+                lambda msg: self.mark('ouster', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
                 LaserScan,
                 '/urg_front/scan',
-                lambda msg: self.mark('urg_front'),
+                lambda msg: self.mark('urg_front', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
                 LaserScan,
                 '/urg_left/scan',
-                lambda msg: self.mark('urg_left'),
+                lambda msg: self.mark('urg_left', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
                 LaserScan,
                 '/urg_right/scan',
-                lambda msg: self.mark('urg_right'),
+                lambda msg: self.mark('urg_right', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
@@ -336,13 +338,13 @@ class SystemStatusAnnouncer(Node):
             self.create_subscription(
                 PointCloud2,
                 '/ouster/obstacles',
-                lambda msg: self.mark('ouster_obstacles'),
+                lambda msg: self.mark('ouster_obstacles', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
                 PointCloud2,
                 '/ouster/clearing',
-                lambda msg: self.mark('ouster_clearing'),
+                lambda msg: self.mark('ouster_clearing', msg),
                 qos_profile_sensor_data,
             ),
             self.create_subscription(
@@ -452,8 +454,18 @@ class SystemStatusAnnouncer(Node):
         except (ValueError, TypeError, KeyError) as error:
             self.get_logger().warning(f'Invalid waypoint event: {error}')
 
-    def mark(self, name):
-        self.last_messages[name] = time.monotonic()
+    def mark(self, name, msg=None):
+        now = time.monotonic()
+        self.last_messages[name] = now
+        if msg is not None and name in self.topic_metrics:
+            self.record_topic_metric(name, msg, now)
+
+    def record_topic_metric(self, name, msg, now):
+        # Telemetry must not interrupt existing health monitoring.
+        try:
+            observe(self, self.topic_metrics[name], msg, now)
+        except Exception as error:
+            self.get_logger().warning(f'Topic metrics unavailable: {error}', throttle_duration_sec=5.0)
 
     @staticmethod
     def is_fresh(stamp, now, timeout):
@@ -467,7 +479,7 @@ class SystemStatusAnnouncer(Node):
     # -----------------------------------------------------
 
     def on_whill(self, msg):
-        self.mark('whill')
+        self.mark('whill', msg)
 
         self.whill_power_ok = (
             bool(msg.power_on)
@@ -486,6 +498,7 @@ class SystemStatusAnnouncer(Node):
             now = time.monotonic()
             values = {item.key: item.value for item in status.values}
             self.last_status_time = now
+            self.record_topic_metric('alignment', msg, now)
 
             if values.get('map_received') == 'false':
                 self.last_status = 'WAIT_MAP'
@@ -736,6 +749,9 @@ class SystemStatusAnnouncer(Node):
         payload = {'version': 1, 'ready': bool(self.system_ready),
                    'whill': whill, 'localization': localization,
                    'nav2': nav2, 'feeds': feed}
+        now = time.monotonic()
+        payload['topic_metrics'] = {topic: self.topic_metrics[name].snapshot(now, 5.0)
+                                    for name, topic in SHARED.items()}
         self.status_pub.publish(String(data=json.dumps(payload, ensure_ascii=False)))
 
     def close(self):

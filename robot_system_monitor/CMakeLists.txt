@@ -15,4 +15,11 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+install(FILES
+  scripts/topic_metrics.py
+  scripts/topic_monitor.py
+  scripts/topic_defaults.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()

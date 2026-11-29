@@ -15,6 +15,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('monitor_params_file', default_value=default_params),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('localization_mode', default_value='slam', choices=['slam', 'ekf']),
         Node(
             package='robot_system_monitor',
             executable='system_performance_monitor.py',
@@ -22,7 +23,8 @@ def generate_launch_description():
             output='screen',
             parameters=[
                 LaunchConfiguration('monitor_params_file'),
-                {'use_sim_time': ParameterValue(
+                {'localization_mode': LaunchConfiguration('localization_mode'),
+                 'use_sim_time': ParameterValue(
                     LaunchConfiguration('use_sim_time'), value_type=bool)},
             ],
         ),

@@ -179,6 +179,7 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('enable_performance_monitor')),
         launch_arguments={
             'monitor_params_file': LaunchConfiguration('performance_monitor_params_file'),
+            'localization_mode': LaunchConfiguration('localization_mode'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
         }.items(),
     )

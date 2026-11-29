@@ -15,6 +15,7 @@ from nav_msgs.msg import Odometry
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from std_msgs.msg import String
+from topic_monitor import TopicMonitor
 
 
 PROCESS_PATTERNS = {
@@ -28,6 +29,10 @@ PROCESS_PATTERNS = {
     'urg_front_obstacle_filter': ('urg_front_obstacle_filter.py',),
     'urg_side_obstacle_filter': ('urg_side_obstacle_filter.py',),
     'cmd_vel_watchdog': ('cmd_vel_watchdog.py',),
+    'ekf_filter_node': ('ekf_node',),
+    'wheel_odometry': ('wheel_odometry.py',),
+    'imu_filter': ('imu_filter_madgwick_node',),
+    'waypoint_route_runner': ('waypoint_route_runner.py',),
 }
 
 CSV_FIELDS = [
@@ -91,14 +96,7 @@ class SystemPerformanceMonitor(Node):
                    (self.sample_period, self.refresh_period, self.topic_window)):
             raise ValueError('Monitoring periods must be positive and finite')
 
-        self.cmd_intervals = TopicIntervals()
-        self.odom_intervals = TopicIntervals()
-        self.create_subscription(
-            Twist, self.get_parameter('cmd_vel_topic').value,
-            lambda _msg: self.cmd_intervals.received(), 10)
-        self.create_subscription(
-            Odometry, self.get_parameter('odom_topic').value,
-            lambda _msg: self.odom_intervals.received(), 10)
+        self.topic_monitor = TopicMonitor(self)
         self.publisher = self.create_publisher(String, '/system/performance', 10)
 
         self.processes = {}
@@ -108,6 +106,8 @@ class SystemPerformanceMonitor(Node):
 
         self.csv_file = None
         self.csv_writer = None
+        self.topic_csv_file = None
+        self.topic_csv_writer = None
         self.samples_since_flush = 0
         if bool(self.get_parameter('enable_csv').value):
             folder = Path(self.get_parameter('log_directory').value).expanduser()
@@ -117,6 +117,11 @@ class SystemPerformanceMonitor(Node):
                 'w', newline='', encoding='utf-8')
             self.csv_writer = csv.DictWriter(self.csv_file, fieldnames=CSV_FIELDS)
             self.csv_writer.writeheader()
+            self.topic_csv_file = (folder / f'topics_{stamp}.csv').open('w', newline='', encoding='utf-8')
+            self.topic_csv_writer = csv.DictWriter(self.topic_csv_file, fieldnames=[
+                'stamp_utc', 'topic', 'group', 'source', 'state', 'expected_hz', 'timeout_sec',
+                'rate_hz', 'max_gap_ms', 'age_ms', 'delay_ms', 'max_delay_ms', 'stamp_age_ms'])
+            self.topic_csv_writer.writeheader()
             self.get_logger().info(f'CSV logging: {self.csv_file.name}')
 
         # STEADY_TIME continues sampling even when simulated /clock is paused.
@@ -166,8 +171,10 @@ class SystemPerformanceMonitor(Node):
 
         per_core = psutil.cpu_percent(interval=None, percpu=True)
         memory = psutil.virtual_memory()
-        cmd = self.cmd_intervals.snapshot(now, self.topic_window)
-        odom = self.odom_intervals.snapshot(now, self.topic_window)
+        topics = self.topic_monitor.snapshot(now, self.topic_window)
+        empty = {'rate_hz': None, 'max_gap_ms': None, 'age_ms': None}
+        cmd = topics.get('cmd_vel_nav', empty)
+        odom = topics.get('odom_nav', empty)
         processes = self.process_snapshot()
         timestamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
 
@@ -181,7 +188,8 @@ class SystemPerformanceMonitor(Node):
             'stamp_utc': timestamp,
             'system': system,
             'processes': processes,
-            'topics': {'cmd_vel_nav': cmd, 'odom_nav': odom},
+            'topics': topics,
+            'localization_mode': self.topic_monitor.mode,
         }
         self.publisher.publish(String(data=json.dumps(snapshot, ensure_ascii=False)))
 
@@ -209,15 +217,20 @@ class SystemPerformanceMonitor(Node):
                 'odom_age_ms': odom['age_ms'],
             }
             self.csv_writer.writerow({key: row.get(key) for key in CSV_FIELDS})
+            self.topic_csv_writer.writerows({'stamp_utc': timestamp, **item} for item in topics.values())
             self.samples_since_flush += 1
             if self.samples_since_flush >= 10:
                 self.csv_file.flush()
+                self.topic_csv_file.flush()
                 self.samples_since_flush = 0
 
     def close(self):
         if self.csv_file is not None and not self.csv_file.closed:
             self.csv_file.flush()
             self.csv_file.close()
+        if self.topic_csv_file is not None and not self.topic_csv_file.closed:
+            self.topic_csv_file.flush()
+            self.topic_csv_file.close()
 
 
 def main(args=None):
