@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 
+import json
 import math
 import time
 
 import rclpy
 from geometry_msgs.msg import Twist
+from std_msgs.msg import String
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
@@ -87,6 +89,8 @@ class CmdVelWatchdog(Node):
             output_topic,
             10,
         )
+        self.status_publisher = self.create_publisher(String, '/navigation/watchdog_status', 10)
+        self.last_status_publish = -math.inf
         self.subscription = self.create_subscription(
             Twist,
             input_topic,
@@ -221,7 +225,9 @@ class CmdVelWatchdog(Node):
         if route_hold or not route_valid or not localization_valid or not command_valid:
             self.last_command = None
             self.last_received = None
-            self.publisher.publish(Twist())
+            command = Twist()
+            self.publisher.publish(command)
+            self.publish_status(now, route_hold, route_limit, route_valid, localization_valid, command_valid, command)
             return
 
         command = Twist()
@@ -240,6 +246,21 @@ class CmdVelWatchdog(Node):
         )
 
         self.publisher.publish(command)
+        self.publish_status(now, route_hold, route_limit, route_valid, localization_valid, command_valid, command)
+
+    def publish_status(self, now, hold, limit, route_valid, localization_valid, command_valid, command):
+        if now - self.last_status_publish < 0.5:
+            return
+        self.last_status_publish = now
+        try:
+            data = {'schema_version': 1, 'route_hold': hold, 'route_speed_limit_mps': limit,
+                    'route_valid': route_valid, 'localization_valid': localization_valid,
+                    'command_valid': command_valid, 'inhibited': hold or not route_valid or not localization_valid or not command_valid,
+                    'forward_limit_mps': min(self.max_forward, limit), 'reverse_limit_mps': min(self.max_reverse, limit),
+                    'output_linear_mps': command.linear.x, 'output_angular_rps': command.angular.z}
+            self.status_publisher.publish(String(data=json.dumps(data, allow_nan=False)))
+        except Exception as error:
+            self.get_logger().warning(f'Watchdog telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
     def on_parameter_change(self, params):
         updates = {p.name: p.value for p in params}

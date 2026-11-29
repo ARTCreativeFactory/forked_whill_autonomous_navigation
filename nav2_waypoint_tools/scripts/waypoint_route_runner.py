@@ -18,6 +18,8 @@ from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from std_msgs.msg import String
 from rclpy.duration import Duration
+from rclpy.clock import Clock, ClockType
+from route_progress import RouteProgress
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
@@ -36,10 +38,29 @@ from nav2_msgs.msg import SpeedLimit
 class WaypointEventPublisher:
     """Publish one structured announcement event per route state transition."""
 
-    def __init__(self, node):
+    def __init__(self, node, waypoints):
+        self.node = node
         self.publisher = node.create_publisher(String, '/navigation/waypoint_event', 10)
         self.mission_id = uuid.uuid4().hex
         self.sequence = 0
+        self.progress = RouteProgress(self.mission_id, waypoints)
+        self.status_publisher = node.create_publisher(String, '/navigation/route_status', 10)
+        self.status_clock = Clock(clock_type=ClockType.STEADY_TIME)
+        self.status_timer = node.create_timer(0.5, self.publish_status, clock=self.status_clock)
+
+    def publish_status(self):
+        try:
+            data = json.dumps(self.progress.snapshot(), ensure_ascii=False, allow_nan=False)
+            self.status_publisher.publish(String(data=data))
+        except Exception as error:
+            self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
+
+    def set_phase(self, phase, waypoint_id=None, wait_deadline=None):
+        try:
+            self.progress.set_phase(phase, waypoint_id, wait_deadline)
+            self.publish_status()
+        except Exception as error:
+            self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
     def send(self, event, waypoint_id=None, reason=None):
         self.sequence += 1
@@ -49,11 +70,18 @@ class WaypointEventPublisher:
         if reason is not None:
             data['reason'] = str(reason)
         self.publisher.publish(String(data=json.dumps(data, ensure_ascii=False)))
+        try:
+            self.progress.event(event, waypoint_id, reason)
+            self.publish_status()
+        except Exception as error:
+            self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
     def flush(self):
         # Prevent final completed/aborted events being lost at publisher shutdown.
         try:
-            return self.publisher.wait_for_all_acked(Duration(seconds=0.5))
+            event_acked = self.publisher.wait_for_all_acked(Duration(seconds=0.5))
+            status_acked = self.status_publisher.wait_for_all_acked(Duration(seconds=0.5))
+            return event_acked and status_acked
         except Exception:
             return False
 
@@ -141,8 +169,10 @@ def verify_control_point(nav, tf_buffer, waypoint, tolerance):
         )
 
 
-def wait_at_waypoint(nav, gate, motion, tf_buffer, waypoint, tolerance):
+def wait_at_waypoint(nav, gate, motion, tf_buffer, waypoint, tolerance, events=None):
     deadline = time.monotonic() + waypoint.wait_time_sec
+    if events is not None:
+        events.set_phase('waiting', waypoint.id, wait_deadline=deadline)
 
     while rclpy.ok():
         rclpy.spin_once(nav, timeout_sec=0.05)
@@ -398,7 +428,7 @@ def main():
                     )
     rclpy.init()
     nav = BasicNavigator(node_name='waypoint_route_runner')
-    events = WaypointEventPublisher(nav) if args.execute else None
+    events = WaypointEventPublisher(nav, route.waypoints) if args.execute else None
     gate = UrgHealthGate(nav) if args.execute else None
     tf_buffer = Buffer() if args.execute else None
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False) if args.execute else None
@@ -408,6 +438,8 @@ def main():
     results = [{'id': s['id'], 'status': 'skipped', 'reason': s['reason']} for s in skipped]
     preflight_skips = {entry['id']: entry for entry in results}
     try:
+        if events is not None:
+            events.publish_status()
         if args.execute:
             nav.waitUntilNav2Active(localizer='map_server')
             wait_for_gate(nav, gate)
@@ -464,6 +496,8 @@ def main():
                 nav, args.initial_speed_limit,
             )
             speed_publisher.publish()
+            events.progress.speed_limit = args.initial_speed_limit
+            events.publish_status()
             wait_for_gate(nav, gate)
             wait_stopped(nav, gate, motion)
 
@@ -475,6 +509,7 @@ def main():
                 events.send('skipped', original.id, prior_skip['reason'])
                 continue
             w, pose = accepted_by_id[original.id]
+            events.set_phase('planning', w.id)
             require_healthy(gate, 'Route health check failed before goal')
             # Update pose stamp and re-plan from live pose before each goal.
             pose.header.stamp = nav.get_clock().now().to_msg()
@@ -495,11 +530,13 @@ def main():
                     state = 'rejected'
                     break
                 release_for_task(nav, gate, watchdog)
+                events.set_phase('navigating', w.id)
                 state = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
                 print(f'{w.id}: attempt {attempt+1} -> {state}')
                 if state == 'succeeded':
                     break
             if state == 'succeeded' and w.orientation_required:
+                events.set_phase('aligning', w.id)
                 if watchdog is not None:
                     watchdog.set_hold(True)
                     wait_stopped(nav, gate, motion)
@@ -521,6 +558,7 @@ def main():
                     or w.speed_limit_mps is not None
                 )
                 if control_point:
+                    events.set_phase('stopping', w.id)
                     watchdog.set_hold(True)
                     wait_stopped(nav, gate, motion)
                     verify_control_point(
@@ -534,11 +572,12 @@ def main():
                     events.send('waiting', w.id)
                     wait_at_waypoint(
                         nav, gate, motion, tf_buffer, w,
-                        args.control_point_tolerance,
+                        args.control_point_tolerance, events=events,
                     )
                     events.send('wait_completed', w.id)
                 # Set the speed limit for the following segment
                 if w.speed_limit_mps is not None:
+                    events.set_phase('applying_speed', w.id)
                     watchdog.set_speed_limit(w.speed_limit_mps)
                     speed_publisher.set_limit(w.speed_limit_mps)
                     events.send(
@@ -550,6 +589,7 @@ def main():
                 events.send('skipped', w.id, state)
             else:
                 raise RuntimeError(f'Required waypoint {w.id} failed: {state}')
+        events.set_phase('finalizing')
         if watchdog is not None:
             watchdog.set_hold(True)
             wait_stopped(nav, gate, motion)
