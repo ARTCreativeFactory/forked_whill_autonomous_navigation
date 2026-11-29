@@ -21,6 +21,7 @@ def generate_launch_description():
         condition=LaunchConfigurationEquals('localization_mode', 'slam'),
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'prior_3d_map': LaunchConfiguration('prior_3d_map'),
         }.items(),
     )
 
