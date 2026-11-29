@@ -13,11 +13,13 @@ install(PROGRAMS
   scripts/trajectory_waypoint_navigator.py
   scripts/waypoint_editor.py
   scripts/waypoint_route_runner.py
+  scripts/global_route_planner.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(FILES
   scripts/waypoint_route_core.py
+  scripts/global_route_evaluation.py
   scripts/route_watchdog_client.py
   scripts/route_health_monitor.py
   scripts/route_progress.py
