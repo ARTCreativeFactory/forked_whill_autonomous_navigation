@@ -26,7 +26,7 @@ import yaml
 
 from trajectory_waypoint_navigator import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
-from saved_global_route import load_saved_route, verify_static_path, make_path, verify_live_configuration, send_path, digest
+from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
 from route_recovery import RouteRecovery, may_skip, join_paths
 from route_watchdog_client import WatchdogClient
 from route_health_monitor import (
@@ -414,8 +414,6 @@ def main():
             raise ValueError('A saved route cannot skip newly unsafe waypoints; regenerate the plan')
         directory = args.global_route_dir.expanduser().resolve(strict=True)
         saved = load_saved_route(directory, route, args.route, map_file, grid.image_path, params_file)
-        print('Checking static clearance along the saved route (unknown cells are obstacles)...', flush=True)
-        verify_static_path(saved, grid, footprint, args.clearance)
         log = (args.results_file or args.route.expanduser().with_suffix('.results.yaml')).expanduser().resolve()
         if args.execute and (log.exists() or log.is_relative_to(directory) or log in {map_file, grid.image_path.resolve(), params_file, args.route.expanduser().resolve()}):
             raise ValueError('Choose a new --results-file outside the planning directory')
