@@ -188,11 +188,4 @@ class RouteRecovery:
     def remaining(self, points, gate, motion, watchdog):
         self.check_hold(gate, motion, watchdog)
         current = self.current_pose()
-        grid, translation, yaw = self.snapshot(gate, motion, watchdog)
-        local_current = planar_transform(current, translation, yaw)
-        # Current footprint must be free of lethal/unknown cells. This is a
-        # sampled start check, not a claim that the resulting reference is clear.
-        if not grid.clearance_check(*local_current, self.footprint, 0.0, True)[0]:
-            raise RuntimeError('Current footprint is unsafe in local costmap')
-        self.check_hold(gate, motion, watchdog)
-        return remaining_path(points, self.current_pose(), self.args.recovery_max_offset)
+        return remaining_path(points, current, self.args.recovery_max_offset)

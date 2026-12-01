@@ -328,42 +328,38 @@ def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdo
 
 
 def check_current_footprint(guard, gate, motion, watchdog):
-    """Screen the actual stopped pose, not a hypothetical future trajectory."""
+    """Check the actual padded footprint without additional route clearance."""
     guard.check_hold(gate, motion, watchdog)
     local_grid, translation, map_yaw = guard.snapshot(gate, motion, watchdog)
     current = guard.current_pose()
-    for label, grid, point in (
-            ('static map', guard.static_grid, current),
-            ('local costmap', local_grid, planar_transform(current, translation, map_yaw))):
-        safe, reason = grid.clearance_check(*point, guard.footprint, guard.clearance, True)
-        if not safe:
-            raise RuntimeError(
-                f'Current footprint unsafe in {label} at '
-                f'({current[0]:.3f}, {current[1]:.3f}, yaw={math.degrees(current[2]):.1f} deg): {reason}'
-            )
+    local_pose = planar_transform(current, translation, map_yaw)
+    safe, reason = local_grid.clearance_check(
+        *local_pose, guard.footprint, 0.0, True
+    )
+    if not safe:
+        raise RuntimeError(
+            f'Current footprint unsafe in local costmap at '
+            f'({current[0]:.3f}, {current[1]:.3f}): {reason}'
+        )
     guard.check_hold(gate, motion, watchdog)
     return current
 
 
 def local_connection(guard, target, gate, motion, watchdog):
-    """Generate a straight reference without prescribing a collision-free trajectory.
-
-    MPPI selects the actual local trajectory using the rolling costmap.
-    No fixed connection length, endpoint-in-window or hypothetical turn check.
-    """
-    x, y, _ = check_current_footprint(guard, gate, motion, watchdog)
+    """Generate a reference path from the current pose to the target."""
+    guard.check_hold(gate, motion, watchdog)
+    x, y, _ = guard.current_pose()
     tx, ty = target
     distance = math.hypot(tx - x, ty - y)
     if not math.isfinite(distance) or distance <= 0.0:
         raise RuntimeError('Invalid connection geometry')
     heading = math.atan2(ty - y, tx - x)
-    # Nominal 5 cm spacing; cap allocation, not the allowed travel distance.
     count = max(1, min(20000, math.ceil(distance / 0.05)))
-    points = [(x + (tx - x) * i / count, y + (ty - y) * i / count, heading)
+    points = [(x + (tx - x) * i / count,
+               y + (ty - y) * i / count, heading)
               for i in range(count + 1)]
     points[-1] = (tx, ty, heading)
     guard.check_hold(gate, motion, watchdog)
-    require_healthy(gate, 'Health check failed after connection generation')
     return points
 
 
@@ -594,7 +590,6 @@ def main():
             gate.extra_gates += (*connection_guard.sensor_gates, connection_guard)
             wait_for_gate(nav, gate)
             wait_stopped(nav, gate, motion)
-            check_current_footprint(connection_guard, gate, motion, watchdog)
             if args.enable_route_recovery:
                 recovery = connection_guard
             from nav_msgs.msg import Path as NavPath
@@ -624,6 +619,7 @@ def main():
                     if len(reference) < 2:
                         raise RuntimeError('Remaining reference has fewer than two poses')
                     require_healthy(gate, 'Health check failed before FollowPath')
+                    check_current_footprint(connection_guard, gate, motion, watchdog)
                     path = make_path(nav, reference)
                     segment_pub.publish(path)
                     send_path(nav, path, controller_params['goal_checker_plugins'][0])
@@ -631,7 +627,6 @@ def main():
                     events.set_phase('navigating', w.id)
                     outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
                     wait_stopped(nav, gate, motion)
-                    # External cancellation is not an obstacle failure.
                     if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
                         raise RuntimeError('Unexpected FollowPath terminal result; stopped')
                     return outcome
@@ -719,6 +714,8 @@ def main():
                     wait_stopped(nav, gate, motion)
                     
                 try:
+                    if saved is not None:
+                        check_current_footprint(connection_guard, gate, motion, watchdog)
                     rotated = ensure_heading(
                         nav, tf_buffer, gate, w.yaw,
                         math.radians(args.yaw_tolerance_deg),
