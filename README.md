@@ -122,7 +122,7 @@ WHILL CmdVel Watchdogは、平滑化後の`/cmd_vel`を監視し、以下の制�
 
 | Parameter | Value |
 |---|---|
-| Maximum forward velocity | 0.25 m/s |
+| Maximum forward velocity | 0.50 m/s |
 | Maximum reverse velocity | 0.15 m/s |
 | Maximum angular velocity | 0.5 rad/s |
 | Command timeout | 0.4 s |
@@ -146,10 +146,11 @@ Nav2の詳細な設定パラメータはconfig/nav2_params.yamlを参照する�
 cd ~/ros2_ws
 
 colcon build --symlink-install --packages-select \
-  cmd_vel_watchdog \
+  velocity_command_manager \
   lidar_obstacle_filter \
   nav2_waypoint_tools \
   robot_system_monitor \
+  whill_wheel_odometry \
   whill_nav2_bringup
 ```
 

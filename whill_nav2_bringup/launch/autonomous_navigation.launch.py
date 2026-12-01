@@ -179,12 +179,12 @@ def generate_launch_description():
         }],
     )
 
-    cmd_vel_watchdog = Node(
-        package='cmd_vel_watchdog',
-        executable='cmd_vel_watchdog.py',
-        name='cmd_vel_watchdog',
+    velocity_command_manager = Node(
+        package='velocity_command_manager',
+        executable='velocity_command_manager.py',
+        name='velocity_command_manager',
         output='screen',
-        parameters=[LaunchConfiguration('cmd_vel_watchdog_params_file'), {
+        parameters=[LaunchConfiguration('velocity_command_manager_params_file'), {
             'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
         }],
     )
@@ -311,11 +311,11 @@ def generate_launch_description():
         ),
 
         DeclareLaunchArgument(
-            'cmd_vel_watchdog_params_file',
+            'velocity_command_manager_params_file',
             default_value=PathJoinSubstitution([
-                FindPackageShare('cmd_vel_watchdog'),
+                FindPackageShare('velocity_command_manager'),
                 'config',
-                'cmd_vel_watchdog_params.yaml',
+                'velocity_command_manager_params.yaml',
             ]),
             description='CmdVel Watchdog parameter YAML file',
         ),
@@ -381,7 +381,7 @@ def generate_launch_description():
             urg_side_obstacle_filter,
             system_health_monitor,
             navigation_safety_controller,
-            cmd_vel_watchdog,
+            velocity_command_manager,
             system_performance_monitor,
             nav2,
         ]),

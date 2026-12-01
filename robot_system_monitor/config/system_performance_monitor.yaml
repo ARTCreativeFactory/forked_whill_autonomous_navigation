@@ -41,7 +41,7 @@ system_performance_monitor:
       - '/whill/controller/cmd_vel|Twist|Control|all|20|0.5|0|always|direct'
       - '/speed_limit|SpeedLimit|Control|all|10|0.8|250|route|direct'
       - '/navigation/route_status|String|Control|all|2|2|0|route|direct'
-      - '/navigation/watchdog_status|String|Control|all|2|2|0|always|direct'
+      - '/navigation/velocity_command_status|String|Control|all|2|2|0|always|direct'
       - '/navigation/waypoint_event|String|Control|all|0|3|0|event|direct'
       - '/plan|Path|Control|all|0|3|0|event|direct'
       - 'map -> odom|TF|TF|all|0|2|0|always|tf'

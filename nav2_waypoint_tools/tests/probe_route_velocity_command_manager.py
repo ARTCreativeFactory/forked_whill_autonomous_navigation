@@ -7,13 +7,13 @@ import time
 import rclpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from route_watchdog_client import WatchdogClient
+from route_velocity_command_client import VelocityCommandClient
 
 
 def main():
     rclpy.init()
     node = rclpy.create_node('route_watchdog_probe')
-    watchdog = WatchdogClient(node, initial_limit=0.10)
+    watchdog = VelocityCommandClient(node, initial_limit=0.10)
 
     try:
         watchdog.start()

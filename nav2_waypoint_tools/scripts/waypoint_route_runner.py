@@ -28,7 +28,7 @@ from trajectory_waypoint_navigator import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
 from route_recovery import RouteRecovery, may_skip, join_paths, planar_transform
-from route_watchdog_client import WatchdogClient
+from route_velocity_command_client import VelocityCommandClient
 from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
 from route_recovery import remaining_path
@@ -645,7 +645,7 @@ def main():
             print('PLAN PREVIEW ONLY: no movement commands sent')
             return 0
         if args.route_control:
-            watchdog = WatchdogClient(
+            watchdog = VelocityCommandClient(
                 nav, initial_limit=args.initial_speed_limit,
             )
             watchdog.start()

@@ -22,7 +22,7 @@ install(FILES
   scripts/global_route_evaluation.py
   scripts/saved_global_route.py
   scripts/route_recovery.py
-  scripts/route_watchdog_client.py
+  scripts/route_velocity_command_client.py
   scripts/route_progress.py
   DESTINATION lib/${PROJECT_NAME}
 )

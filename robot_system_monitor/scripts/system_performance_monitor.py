@@ -28,7 +28,7 @@ PROCESS_PATTERNS = {
     'ouster_obstacle_filter': ('ouster_obstacle_filter.py',),
     'urg_front_obstacle_filter': ('urg_front_obstacle_filter.py',),
     'urg_side_obstacle_filter': ('urg_side_obstacle_filter.py',),
-    'cmd_vel_watchdog': ('cmd_vel_watchdog.py',),
+    'velocity_command_manager': ('velocity_command_manager.py',),
     'ekf_filter_node': ('ekf_node',),
     'wheel_odometry': ('wheel_odometry.py',),
     'imu_filter': ('imu_filter_madgwick_node',),

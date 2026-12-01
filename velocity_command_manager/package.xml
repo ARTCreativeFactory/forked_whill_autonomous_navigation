@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>cmd_vel_watchdog</name>
+  <name>velocity_command_manager</name>
   <version>0.0.1</version>
-  <description>Command velocity watchdog package</description>
+  <description>Velocity command management and fail-closed output gate</description>
   <maintainer email="ed26002@nda.ac.jp">selab</maintainer>
   <license>Apache-2.0</license>
 

@@ -7,15 +7,15 @@ from launch_ros.actions import Node
 def generate_launch_description():
     return LaunchDescription([
         Node(
-            package='cmd_vel_watchdog',
-            executable='cmd_vel_watchdog.py',
-            name='cmd_vel_watchdog',
+            package='velocity_command_manager',
+            executable='velocity_command_manager.py',
+            name='velocity_command_manager',
             output='screen',
             parameters=[
                 PathJoinSubstitution([
-                    FindPackageShare('cmd_vel_watchdog'),
+                    FindPackageShare('velocity_command_manager'),
                     'config',
-                    'cmd_vel_watchdog_params.yaml',
+                    'velocity_command_manager_params.yaml',
                 ]),
             ],
         ),

@@ -13,7 +13,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 
-class WatchdogClient:
+class VelocityCommandClient:
 
     def __init__(self, node, initial_limit,
                  update_period=0.1, response_timeout=0.5):
@@ -30,7 +30,7 @@ class WatchdogClient:
         self.safety_latched = False
         self.release_sequence = None
         self.status_subscription = node.create_subscription(
-            String, '/navigation/watchdog_status', self.on_status, 10)
+            String, '/navigation/velocity_command_status', self.on_status, 10)
 
         self.response_timeout = response_timeout
         self.pending = None
@@ -42,7 +42,7 @@ class WatchdogClient:
 
         self.client = node.create_client(
             SetParametersAtomically,
-            '/cmd_vel_watchdog/set_parameters_atomically',
+            '/velocity_command_manager/set_parameters_atomically',
         )
 
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
@@ -64,7 +64,7 @@ class WatchdogClient:
     def acknowledge_safety(self):
         if not self.active or not self.hold:
             raise RuntimeError('Safety acknowledgement requires active hold')
-        client = self.node.create_client(Trigger, '/cmd_vel_watchdog/acknowledge_safety')
+        client = self.node.create_client(Trigger, '/velocity_command_manager/acknowledge_safety')
         try:
             if not client.wait_for_service(timeout_sec=0.2):
                 raise RuntimeError('Watchdog safety acknowledgement service unavailable')

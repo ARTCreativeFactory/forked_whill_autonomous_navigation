@@ -107,7 +107,7 @@ imu0_config: [false, false, false,
 
 診断名は `whill_wheel_odometry/input`。入力途絶、エラー状態、電源OFF、速度範囲外、時刻異常、未校正を検出する。`twist_valid`, `pose_valid`, `input_age_sec`, `valid_age_sec` などを提供する。途絶後に速度情報が復帰しても pose の不確実性は残る。再開は上位側で判断する。
 
-**本パッケージは停止指令やWatchdog制御を実行しない。** EKF は入力が失われても予測を配信する場合があるため、既存の `route_health_monitor.py` と `cmd_vel_watchdog` に車輪とIMUの入力鮮度、診断異常の監視を追加し、走行許可と連動させること。初期の入力タイムアウト 0.75 s は 400 ms 周期での試験用であり、安全な停止期限を保証しない。実運用時は通信周期と停止距離に基づき厳格化する。
+**本パッケージは停止指令やWatchdog制御を実行しない。** EKF は入力が失われても予測を配信する場合があるため、既存の `route_health_monitor.py` と `velocity_command_manager` に車輪とIMUの入力鮮度、診断異常の監視を追加し、走行許可と連動させること。初期の入力タイムアウト 0.75 s は 400 ms 周期での試験用であり、安全な停止期限を保証しない。実運用時は通信周期と停止距離に基づき厳格化する。
 
 ## テスト
 

@@ -10,6 +10,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.time import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from robot_system_monitor.health import diagnostic_level
+from robot_system_monitor.velocity_command_health import VelocityCommandHealth
 
 
 class SystemHealthMonitor(Node):
@@ -20,6 +21,9 @@ class SystemHealthMonitor(Node):
         self.receive_timeout = float(self.declare_parameter('diagnostic_receive_timeout_sec', 1.5).value)
         if mode not in ('slam', 'ekf') or not all(math.isfinite(v) and v > 0 for v in (self.warning_age, self.receive_timeout)):
             raise ValueError('Invalid health-monitor configuration')
+        self.velocity_health = VelocityCommandHealth(self,
+            float(self.declare_parameter('velocity_command_warning_timeout_sec', 0.4).value),
+            float(self.declare_parameter('velocity_manager_status_timeout_sec', 1.5).value))
         self.latest = {}
         self.topics = ['/alignment_status', '/urg_obstacle_filter/status']
         if mode == 'ekf':
@@ -77,6 +81,7 @@ class SystemHealthMonitor(Node):
         stamp = self.get_clock().now()
         now = time.monotonic()
         msg = DiagnosticArray(status=[self.report(topic, now, stamp.nanoseconds) for topic in self.topics])
+        msg.status.extend(self.velocity_health.report(now))
         msg.header.stamp = stamp.to_msg()
         self.publisher.publish(msg)
 

@@ -7,7 +7,6 @@ import time
 import rclpy
 from geometry_msgs.msg import Twist
 from std_msgs.msg import String
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import SetParametersResult
@@ -15,15 +14,14 @@ from std_srvs.srv import Trigger
 from robot_system_monitor.safety_client import SafetyClient
 
 
-class CmdVelWatchdog(Node):
+class VelocityCommandManager(Node):
 
     def __init__(self):
-        super().__init__('cmd_vel_watchdog')
+        super().__init__('velocity_command_manager')
 
         self.declare_parameter('input_topic', '/cmd_vel')
         self.declare_parameter('output_topic', '/whill/controller/cmd_vel')
         self.declare_parameter('command_timeout_sec', 0.4)
-        self.declare_parameter('localization_timeout_sec', 1.5)
         self.declare_parameter('safety_timeout_sec', 0.5)
         self.declare_parameter('publish_frequency', 20.0)
         self.declare_parameter('max_forward_speed', 0.25)
@@ -40,7 +38,6 @@ class CmdVelWatchdog(Node):
         output_topic = self.get_parameter('output_topic').value
 
         self.timeout = float(self.get_parameter('command_timeout_sec').value)
-        self.localization_timeout = float(self.get_parameter('localization_timeout_sec').value)
         frequency = float(self.get_parameter('publish_frequency').value)
         self.max_forward = float(self.get_parameter('max_forward_speed').value)
         self.max_reverse = float(self.get_parameter('max_reverse_speed').value)
@@ -59,9 +56,6 @@ class CmdVelWatchdog(Node):
         if not all(math.isfinite(v) and v > 0 for v in values):
             raise ValueError('Invalid watchdog configuration')
 
-        if not math.isfinite(self.localization_timeout) or self.localization_timeout <= 0:
-            raise ValueError('Invalid localization timeout')
-
         route_limit = self.get_parameter('route_speed_limit').value
         if (type(route_limit) is not float
                 or not math.isfinite(route_limit)
@@ -70,8 +64,6 @@ class CmdVelWatchdog(Node):
 
         self.last_received = None
         self.last_command = None
-        self.last_alignment_received = None
-        self.alignment_healthy = False
 
         self.require_route_control = self.get_parameter('require_route_control').value
         self.route_timeout = float(self.get_parameter('route_timeout_sec').value)
@@ -85,14 +77,13 @@ class CmdVelWatchdog(Node):
 
         self.route_update = None
         self.retired_sessions = set()
-        self.route_expired_reported = False
 
         self.publisher = self.create_publisher(
             Twist,
             output_topic,
             10,
         )
-        self.status_publisher = self.create_publisher(String, '/navigation/watchdog_status', 10)
+        self.status_publisher = self.create_publisher(String, '/navigation/velocity_command_status', 10)
         self.last_status_publish = -math.inf
         self.subscription = self.create_subscription(
             Twist,
@@ -100,15 +91,12 @@ class CmdVelWatchdog(Node):
             self.on_command,
             10,
         )
-        self.safety = None
-        self.alignment_subscription = None
-        if self.require_route_control:
-            self.safety = SafetyClient(self, float(self.get_parameter('safety_timeout_sec').value))
-            self.safety_ack_service = self.create_service(
-                Trigger, '/cmd_vel_watchdog/acknowledge_safety', self.on_safety_ack)
-        else:
-            self.alignment_subscription = self.create_subscription(
-                DiagnosticArray, '/alignment_status', self.on_alignment_status, 10)
+        # All modes use the centrally evaluated safety heartbeat.
+        self.safety = SafetyClient(self, float(self.get_parameter('safety_timeout_sec').value))
+        self.safety_ack_service = self.create_service(
+            Trigger, '/velocity_command_manager/acknowledge_safety', self.on_safety_ack)
+        if not self.get_parameter('route_hold').value:
+            raise ValueError('Initial route_hold must be true')
 
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
 
@@ -156,7 +144,6 @@ class CmdVelWatchdog(Node):
         if not all(math.isfinite(v) for v in values):
             self.last_command = None
             self.last_received = None
-            self.get_logger().error('Invalid velocity command')
             return
 
         if any(abs(v) > 1e-6 for v in [
@@ -167,7 +154,6 @@ class CmdVelWatchdog(Node):
         ]):
             self.last_command = None
             self.last_received = None
-            self.get_logger().error('Unsupported velocity command')
             return
 
         command = Twist()
@@ -184,24 +170,6 @@ class CmdVelWatchdog(Node):
         self.last_command = command
         self.last_received = time.monotonic()
 
-    def on_alignment_status(self, msg):
-        for status in msg.status:
-            if status.name != 'lidar_localization_ros2/alignment':
-                continue
-    
-            values = {item.key: item.value for item in status.values}
-    
-            self.alignment_healthy = (
-                status.level == DiagnosticStatus.OK
-                and status.message == 'ok'
-                and values.get('has_converged') == 'true'
-                and values.get('map_received') == 'true'
-                and values.get('initialpose_received') == 'true'
-            )
-    
-            self.last_alignment_received = time.monotonic()
-            break
-    
     def on_safety_ack(self, _request, response):
         if (self.safety is None or not self.route_control_valid()
                 or not self.get_parameter('route_hold').value):
@@ -222,13 +190,8 @@ class CmdVelWatchdog(Node):
     def on_timer(self):
         now = time.monotonic()
     
-        if self.safety is not None:
-            localization_valid = self.safety.healthy()
-        else:
-            localization_valid = (
-                self.alignment_healthy and self.last_alignment_received is not None
-                and now - self.last_alignment_received <= self.localization_timeout)
-    
+        localization_valid = self.safety.healthy()
+
         command_valid = (
             self.last_command is not None
             and self.last_received is not None
@@ -238,13 +201,6 @@ class CmdVelWatchdog(Node):
         route_hold = self.get_parameter('route_hold').value
         route_limit = self.get_parameter('route_speed_limit').value
         route_valid = self.route_control_valid(now)
-
-        if self.require_route_control and not route_valid:
-            if not self.route_expired_reported:
-                self.get_logger().warning('Route control unavailable or timed out')
-                self.route_expired_reported = True
-        else:
-            self.route_expired_reported = False
 
         if route_hold or not route_valid or not localization_valid or not command_valid:
             self.last_command = None
@@ -287,14 +243,14 @@ class CmdVelWatchdog(Node):
                     'output_linear_mps': command.linear.x, 'output_angular_rps': command.angular.z}
             self.status_publisher.publish(String(data=json.dumps(data, allow_nan=False)))
         except Exception as error:
-            self.get_logger().warning(f'Watchdog telemetry unavailable: {error}', throttle_duration_sec=5.0)
+            self.get_logger().warning(f'Velocity command manager telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
     def on_parameter_change(self, params):
         updates = {p.name: p.value for p in params}
 
         fixed_params = {
             'input_topic', 'output_topic',
-            'command_timeout_sec', 'localization_timeout_sec', 'safety_timeout_sec',
+            'command_timeout_sec', 'safety_timeout_sec',
             'publish_frequency', 'max_forward_speed',
             'max_reverse_speed', 'max_angular_speed',
             'require_route_control', 'route_timeout_sec',
@@ -309,7 +265,7 @@ class CmdVelWatchdog(Node):
             return SetParametersResult(successful=False, reason=reason)
 
         if fixed_params.intersection(updates):
-            return reject('Fixed watchdog parameters cannot be changed at runtime')
+            return reject('Fixed velocity command manager parameters cannot be changed at runtime')
 
         if 'route_speed_limit' in updates:
             value = updates['route_speed_limit']
@@ -331,6 +287,14 @@ class CmdVelWatchdog(Node):
                 return reject('Route communication monitoring is disabled')
 
             if 'route_hold' in updates:
+                if not updates['route_hold'] and self.get_parameter('route_hold').value:
+                    if not self.safety.healthy():
+                        return reject('Navigation safety is not healthy or is latched; keep hold')
+                    if not self.safety.armed:
+                        try:
+                            self.safety.acknowledge()
+                        except RuntimeError as error:
+                            return reject(str(error))
                 self.last_command = None
                 self.last_received = None
 
@@ -405,7 +369,7 @@ def main(args=None):
     node = None
 
     try:
-        node = CmdVelWatchdog()
+        node = VelocityCommandManager()
         rclpy.spin(node)
 
     except KeyboardInterrupt:

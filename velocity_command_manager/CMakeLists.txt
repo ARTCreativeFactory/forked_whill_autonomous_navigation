@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(cmd_vel_watchdog)
+project(velocity_command_manager)
 
 find_package(ament_cmake REQUIRED)
 
@@ -10,7 +10,7 @@ install(DIRECTORY
 )
 
 install(PROGRAMS
-  scripts/cmd_vel_watchdog.py
+  scripts/velocity_command_manager.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

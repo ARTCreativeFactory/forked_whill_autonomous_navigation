@@ -165,7 +165,7 @@ def verify_live_configuration(node, map_file, params_file):
                          'FollowPath.plugin': ctl['FollowPath']['plugin'], 'FollowPath.vx_max': float(ctl['FollowPath']['vx_max']),
                          'FollowPath.CostCritic.enabled': True, 'FollowPath.CostCritic.consider_footprint': True})
     for name, expected in (('/local_costmap/local_costmap', expected_local), ('/controller_server', expected_ctl),
-                           ('/cmd_vel_watchdog', {'require_route_control': True, 'route_hold': True, 'safety_timeout_sec': 0.5})):
+                           ('/velocity_command_manager', {'require_route_control': True, 'route_hold': True, 'safety_timeout_sec': 0.5})):
         actual = parameters(node, name, expected)
         for key, value in expected.items():
             if not same(actual.get(key), value):
