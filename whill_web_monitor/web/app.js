@@ -268,7 +268,7 @@ function showState(data) {
   const done = known ? m.reached + m.skipped : null, total = known ? m.total : null;
   const progress = known && total > 0 ? Math.round(100*done/total) : 0;
   const phase = m.phase || 'unknown';
-  setValue('mission-phase',phaseLabels[phase] || '不明',`chip ${phase==='completed'?'ok':phase==='aborted'||phase==='safety_warning'?'error':['running','navigating','waiting','planning','preflight','retrying','aligning','stopping','at_waypoint','applying_speed','finalizing'].includes(phase)?'warning':'unknown'}`);
+  setValue('mission-phase',phaseLabels[phase] || '不明',`chip ${phase==='completed'?'ok':phase==='aborted'||phase==='safety_warning'?'error':['running','navigating','waiting','planning','preflight','retrying','aligning','stopping','safe_hold','at_waypoint','applying_speed','finalizing'].includes(phase)?'warning':'unknown'}`);
   $('mission-fraction').textContent = known ? `${done} / ${total}` : '— / —';
   $('mission-percent').textContent = known ? `${progress}%` : '—';
   $('mission-progress').style.width = `${progress}%`;

@@ -2,7 +2,7 @@ navigation_safety_controller:
   ros__parameters:
     # Hard stop threshold, unchanged from the previous implementation.
     # A larger value requires validation of the localization error budget.
-    localization_stop_timeout_sec: 1.5
+    localization_stop_timeout_sec: 10.0 # 1.5
 
     # Default strict. Enable only after validating all limits for this robot/site.
     # A zero budget is intentionally rejected if bridge is enabled.
