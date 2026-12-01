@@ -14,6 +14,8 @@ import sys
 import time
 
 import rclpy
+from rclpy.utilities import remove_ros_args
+from route_timing import declare_route_timing, timing
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from std_msgs.msg import String
@@ -126,7 +128,9 @@ def make_pose(nav, w, yaw):
     return pose
 
 
-def wait_for_gate(nav, gate, max_wait=10.0):
+def wait_for_gate(nav, gate, max_wait=None):
+    if max_wait is None:
+        max_wait = timing(nav, 'startup_health_timeout_sec')
     deadline = time.monotonic() + max_wait
     while time.monotonic() < deadline:
         rclpy.spin_once(nav, timeout_sec=0.1)
@@ -136,7 +140,9 @@ def wait_for_gate(nav, gate, max_wait=10.0):
     require_healthy(gate, 'Route startup health check timed out')
     raise RuntimeError('Route startup requires normal safety state')
 
-def wait_stopped(nav, gate, motion, timeout=5.0):
+def wait_stopped(nav, gate, motion, timeout=None):
+    if timeout is None:
+        timeout = timing(nav, 'stop_confirmation_timeout_sec')
     motion.reset_stop_confirmation()
     deadline = time.monotonic() + timeout
 
@@ -159,7 +165,7 @@ def verify_control_point(nav, tf_buffer, waypoint, tolerance):
     stamp = Time.from_msg(transform.header.stamp)
     age = (nav.get_clock().now() - stamp).nanoseconds * 1e-9
 
-    if not 0.0 <= age <= 0.5:
+    if not 0.0 <= age <= timing(nav, 'control_point_tf_timeout_sec'):
         raise RuntimeError('Robot transform is stale')
 
     pos = transform.transform.translation
@@ -195,8 +201,10 @@ def wait_at_waypoint(nav, gate, motion, tf_buffer, waypoint, tolerance, events=N
     raise RuntimeError('ROS shutdown during waypoint wait')
 
 
-def cancel_and_confirm(nav, timeout=5.0):
+def cancel_and_confirm(nav, timeout=None):
     """Request cancellation and wait for a terminal result within timeout."""
+    if timeout is None:
+        timeout = timing(nav, 'cancel_confirmation_timeout_sec')
     goal_handle = getattr(nav, 'goal_handle', None)
     result_future = getattr(nav, 'result_future', None)
 
@@ -321,7 +329,7 @@ def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=
 
     def request_resume(_request, response):
         nonlocal requested, requested_token
-        if (ready_since is None or time.monotonic() - ready_since < 0.5
+        if (ready_since is None or time.monotonic() - ready_since < timing(nav, 'resume_ready_stable_time_sec')
                 or ready_token != gate.safety.token or not ready()):
             response.success = False
             response.message = 'Not ready: hold, healthy sensors and confirmed stop required'
@@ -384,8 +392,8 @@ def wait_nav_task(nav, gate, timeout, watchdog=None, *, allow_safety_pause=False
     raise RuntimeError('ROS shutdown during navigation')
 
 
-def robot_yaw(tf_buffer):
-    transform = tf_buffer.lookup_transform('map', 'base_link', Time(), timeout=Duration(seconds=0.4))
+def robot_yaw(tf_buffer, lookup_timeout=0.4):
+    transform = tf_buffer.lookup_transform('map', 'base_link', Time(), timeout=Duration(seconds=lookup_timeout))
     q = transform.transform.rotation
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
@@ -395,7 +403,7 @@ def normalized_angle(value):
 
 
 def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdog=None):
-    current = robot_yaw(tf_buffer)
+    current = robot_yaw(tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec'))
     delta = normalized_angle(target_yaw - current)
     if abs(delta) <= tolerance:
         return True
@@ -407,7 +415,7 @@ def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdo
     if wait_nav_task(nav, gate, timeout, watchdog) != 'succeeded':
         return False
     return abs(
-        normalized_angle(target_yaw - robot_yaw(tf_buffer))
+        normalized_angle(target_yaw - robot_yaw(tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec')))
     ) <= tolerance
 
 
@@ -482,7 +490,7 @@ def parse_args():
     parser.add_argument('--results-file', type=Path, help='Execution result log YAML')
     parser.add_argument('--localization-mode', choices=['slam', 'ekf'], default='slam', help='Localization method used by bringup')
     parser.add_argument('--ekf-3d', action='store_true', help='Require filtered IMU orientation for 3-D EKF')
-    args = parser.parse_args()
+    args = parser.parse_args(remove_ros_args(args=sys.argv)[1:])
     if not math.isfinite(args.safety_resume_timeout) or not 1 <= args.safety_resume_timeout <= 600:
         parser.error('Invalid safety resume timeout')
     if args.max_goal_time <= 0 or not math.isfinite(args.max_goal_time) or args.max_retries < 0 or args.max_retries > 5:
@@ -587,9 +595,16 @@ def main():
                     )
     rclpy.init()
     nav = BasicNavigator(node_name='waypoint_route_runner')
+    try:
+        declare_route_timing(nav)
+    except Exception:
+        nav.destroy_node()
+        rclpy.shutdown()
+        raise
     events = WaypointEventPublisher(nav, route.waypoints) if args.execute else None
-    safety = SafetyClient(nav, mode=args.localization_mode, require_ekf_3d=args.ekf_3d) if args.route_control else None
-    gate = safety if safety is not None else (UrgHealthGate(nav) if args.execute else None)
+    safety = SafetyClient(nav, timeout=timing(nav, 'safety_heartbeat_timeout_sec'),
+                          mode=args.localization_mode, require_ekf_3d=args.ekf_3d) if args.route_control else None
+    gate = safety if safety is not None else (UrgHealthGate(nav, timeout=timing(nav, 'urg_diagnostic_timeout_sec')) if args.execute else None)
     tf_buffer = Buffer() if args.execute else None
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False) if args.execute else None
     watchdog = None
@@ -647,9 +662,11 @@ def main():
         if args.route_control:
             watchdog = VelocityCommandClient(
                 nav, initial_limit=args.initial_speed_limit,
+                response_timeout=timing(nav, 'manager_response_timeout_sec'),
             )
             watchdog.start()
-            motion = RobotMotionMonitor(nav)
+            motion = RobotMotionMonitor(nav, timeout=timing(nav, 'odom_timeout_sec'),
+                                        stable_time=timing(nav, 'stop_stable_time_sec'))
             gate = RouteSafetyGate(safety, motion, watchdog)
             speed_publisher = RouteSpeedPublisher(
                 nav, args.initial_speed_limit,
@@ -813,7 +830,7 @@ def main():
                     rotated = ensure_heading(
                         nav, tf_buffer, gate, w.yaw,
                         math.radians(args.yaw_tolerance_deg),
-                        30.0, watchdog,
+                        timing(nav, 'yaw_alignment_timeout_sec'), watchdog,
                     )
                 except TransformException as error:
                     rotated = False

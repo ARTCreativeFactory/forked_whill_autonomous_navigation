@@ -5,6 +5,7 @@ find_package(ament_cmake REQUIRED)
 
 install(DIRECTORY
   launch
+  config
   DESTINATION share/${PROJECT_NAME}
 )
 
@@ -24,6 +25,7 @@ install(FILES
   scripts/route_recovery.py
   scripts/route_velocity_command_client.py
   scripts/route_progress.py
+  scripts/route_timing.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

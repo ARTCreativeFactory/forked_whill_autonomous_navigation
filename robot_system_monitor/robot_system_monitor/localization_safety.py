@@ -14,13 +14,14 @@ from .safety_policy import GateAssessment
 
 
 class LocalizationSafetyGate(LocalizationHealthGate):
-    def __init__(self, node, timeout, limits=None):
+    def __init__(self, node, timeout, limits=None, *, bridge_odom_max_gap=0.2, bridge_tf_timeout=0.5):
+        self.bridge_tf_timeout = bridge_tf_timeout
         self.limits = limits
         self.anchor = None
         self.reset_stamp = 0
         super().__init__(node, timeout=timeout)
         if limits is not None:
-            self.history = OdomHistory(limits)
+            self.history = OdomHistory(limits, max_gap=bridge_odom_max_gap)
             qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                              reliability=ReliabilityPolicy.BEST_EFFORT)
             self.odom_sub = node.create_subscription(Odometry, '/odom_nav', self.on_odom, qos)
@@ -82,7 +83,7 @@ class LocalizationSafetyGate(LocalizationHealthGate):
                 return [f'bridge: {target}->{source} unavailable']
             p, q = tf.transform.translation, tf.transform.rotation
             age = (now_ns-Time.from_msg(tf.header.stamp).nanoseconds)*1e-9
-            if (not 0 <= age <= 0.5 or not all(math.isfinite(v) for v in (p.x,p.y,p.z,q.x,q.y,q.z,q.w))
+            if (not 0 <= age <= self.bridge_tf_timeout or not all(math.isfinite(v) for v in (p.x,p.y,p.z,q.x,q.y,q.z,q.w))
                     or abs(math.hypot(q.x,q.y,q.z,q.w)-1.0) > 0.02):
                 return [f'bridge: {target}->{source} stale or invalid']
         return []

@@ -6,6 +6,7 @@ import time
 import uuid
 
 import rclpy
+from route_timing import timing
 from rclpy.clock import Clock, ClockType
 from rclpy.parameter import Parameter
 from rcl_interfaces.srv import SetParametersAtomically
@@ -66,10 +67,10 @@ class VelocityCommandClient:
             raise RuntimeError('Safety acknowledgement requires active hold')
         client = self.node.create_client(Trigger, '/velocity_command_manager/acknowledge_safety')
         try:
-            if not client.wait_for_service(timeout_sec=0.2):
+            if not client.wait_for_service(timeout_sec=timing(self.node, 'manager_ack_service_timeout_sec')):
                 raise RuntimeError('Watchdog safety acknowledgement service unavailable')
             future = client.call_async(Trigger.Request())
-            rclpy.spin_until_future_complete(self.node, future, timeout_sec=0.5)
+            rclpy.spin_until_future_complete(self.node, future, timeout_sec=timing(self.node, 'manager_ack_response_timeout_sec'))
             if not future.done() or future.result() is None or not future.result().success:
                 raise RuntimeError('Watchdog rejected or did not confirm safety acknowledgement')
             self.assert_healthy()
@@ -156,7 +157,7 @@ class VelocityCommandClient:
         if self.active or self.sequence != -1:
             raise RuntimeError('Watchdog session already started')
 
-        if not self.client.wait_for_service(timeout_sec=3.0):
+        if not self.client.wait_for_service(timeout_sec=timing(self.node, 'manager_service_wait_timeout_sec')):
             raise RuntimeError('Watchdog service unavailable')
 
         # New sessions always start with a stop hold

@@ -17,6 +17,7 @@ from robot_system_monitor.health import (UrgHealthGate,
     RobotMotionMonitor, StampedInputGate, localization_input_gates)
 from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
 from robot_system_monitor.safety_policy import SafetyPolicy
+from robot_system_monitor.timing_parameters import declare_seconds
 from robot_system_monitor.localization_safety import LocalizationSafetyGate, BridgeLimits
 
 
@@ -56,9 +57,19 @@ class NavigationSafetyController(Node):
         self.last_state = None
         sensor_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                                 reliability=ReliabilityPolicy.BEST_EFFORT)
+        urg_diagnostic_timeout = declare_seconds(self, 'urg_diagnostic_timeout_sec', 1.5)
+        odom_timeout = declare_seconds(self, 'odom_timeout_sec', 0.5)
+        imu_timeout = declare_seconds(self, 'imu_timeout_sec', 0.2)
+        wheel_odom_timeout = declare_seconds(self, 'wheel_odom_timeout_sec', 0.2)
+        wheel_diagnostic_timeout = declare_seconds(self, 'wheel_diagnostic_timeout_sec', 0.3)
+        filtered_imu_timeout = declare_seconds(self, 'filtered_imu_timeout_sec', 0.2)
+        obstacle_timeout = declare_seconds(self, 'obstacle_timeout_sec', 0.8)
+        costmap_timeout = declare_seconds(self, 'costmap_timeout_sec', 0.8)
+        bridge_odom_max_gap = declare_seconds(self, 'bridge_odom_max_gap_sec', 0.2)
+        bridge_tf_timeout = declare_seconds(self, 'bridge_tf_timeout_sec', 0.5)
         obstacles = tuple(StampedInputGate(self, PointCloud2, topic,
             lambda msg, frame=frame: None if msg.header.frame_id == frame else 'unexpected obstacle frame',
-            timeout=0.8, qos=sensor_qos) for topic, frame in (
+            timeout=obstacle_timeout, qos=sensor_qos) for topic, frame in (
                 ('/ouster/obstacles', 'os_lidar'), ('/urg_front/obstacles', 'laser_front'),
                 ('/urg_left/obstacles', 'base_footprint'), ('/urg_right/obstacles', 'base_footprint')))
         localization_timeout = float(self.declare_parameter('localization_stop_timeout_sec', 1.5).value)
@@ -75,10 +86,15 @@ class NavigationSafetyController(Node):
             limits = BridgeLimits(*budget_values)
             if limits.max_age_sec <= localization_timeout:
                 raise ValueError('Bridge age must exceed the strict localization timeout')
-        self.policy = SafetyPolicy((LocalizationSafetyGate(self, localization_timeout, limits),
-                      UrgHealthGate(self), RobotMotionMonitor(self),
-                      *localization_input_gates(self, self.mode, require_filtered_imu=self.ekf_3d),
-                      *obstacles, CostmapHealthGate(self)))
+        self.policy = SafetyPolicy((LocalizationSafetyGate(self, localization_timeout, limits,
+                          bridge_odom_max_gap=bridge_odom_max_gap, bridge_tf_timeout=bridge_tf_timeout),
+                      UrgHealthGate(self, timeout=urg_diagnostic_timeout),
+                      RobotMotionMonitor(self, timeout=odom_timeout),
+                      *localization_input_gates(self, self.mode, require_filtered_imu=self.ekf_3d,
+                          imu_timeout=imu_timeout, wheel_timeout=wheel_odom_timeout,
+                          wheel_diagnostic_timeout=wheel_diagnostic_timeout,
+                          filtered_imu_timeout=filtered_imu_timeout),
+                      *obstacles, CostmapHealthGate(self, timeout=costmap_timeout)))
         self.publisher = self.create_publisher(DiagnosticArray, TOPIC, safety_qos())
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.timer = self.create_timer(0.05, self.publish_health, clock=self.clock)

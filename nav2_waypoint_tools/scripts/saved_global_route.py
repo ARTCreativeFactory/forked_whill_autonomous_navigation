@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import math
+from route_timing import timing
 from pathlib import Path
 
 import yaml
@@ -126,10 +127,10 @@ def parameters(node, name, keys):
     from rcl_interfaces.srv import GetParameters
     client = node.create_client(GetParameters, name + '/get_parameters')
     try:
-        if not client.wait_for_service(timeout_sec=5.0):
+        if not client.wait_for_service(timeout_sec=timing(node, 'parameter_service_timeout_sec')):
             raise RuntimeError(f'Parameter service unavailable: {name}')
         future = client.call_async(GetParameters.Request(names=list(keys)))
-        rclpy.spin_until_future_complete(node, future, timeout_sec=5.0)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=timing(node, 'parameter_response_timeout_sec'))
         if not future.done() or future.result() is None:
             raise RuntimeError(f'Parameter response unavailable: {name}')
         fields = {1: 'bool_value', 2: 'integer_value', 3: 'double_value', 4: 'string_value', 9: 'string_array_value'}
@@ -178,11 +179,11 @@ def send_path(node, path, goal_checker_id):
     from nav2_msgs.action import FollowPath
     client = node.follow_path_client  # Humble BasicNavigator action client
     node.goal_handle = node.result_future = None
-    if not client.wait_for_server(timeout_sec=5.0):
+    if not client.wait_for_server(timeout_sec=timing(node, 'follow_path_server_timeout_sec')):
         raise RuntimeError('FollowPath action unavailable')
     goal = FollowPath.Goal(path=path, controller_id='FollowPath', goal_checker_id=goal_checker_id)
     future = client.send_goal_async(goal)
-    rclpy.spin_until_future_complete(node, future, timeout_sec=5.0)
+    rclpy.spin_until_future_complete(node, future, timeout_sec=timing(node, 'follow_path_accept_timeout_sec'))
     if not future.done():
         raise RuntimeError('FollowPath acceptance timeout; keep robot stopped and reset Nav2 before retry')
     node.goal_handle = future.result()

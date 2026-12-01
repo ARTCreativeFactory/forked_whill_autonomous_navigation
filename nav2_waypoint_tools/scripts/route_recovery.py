@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import time
+from route_timing import timing
 
 
 def may_skip(waypoint, count, limit, blocked):
@@ -109,7 +110,8 @@ class RouteRecovery:
         m = msg.metadata
         if msg.header.frame_id != 'odom' or not 0 < m.size_x*m.size_y <= 2_000_000 or len(msg.data) != m.size_x*m.size_y:
             return ['invalid local costmap geometry']
-        if time.monotonic()-received > 0.8 or not 0 <= self.age(msg.header.stamp) <= 0.8:
+        timeout = timing(self.nav, 'recovery_costmap_timeout_sec')
+        if time.monotonic()-received > timeout or not 0 <= self.age(msg.header.stamp) <= timeout:
             return ['local costmap stale']
         return []
 
@@ -144,7 +146,7 @@ class RouteRecovery:
         tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
         p, q = tf.transform.translation, tf.transform.rotation
         pose = (p.x, p.y, self.yaw_of(q))
-        if not 0 <= self.age(tf.header.stamp) <= 0.5 or not all(math.isfinite(v) for v in pose):
+        if not 0 <= self.age(tf.header.stamp) <= timing(self.nav, 'recovery_pose_tf_timeout_sec') or not all(math.isfinite(v) for v in pose):
             raise RuntimeError('Robot pose invalid or stale')
         return pose
 
@@ -152,13 +154,13 @@ class RouteRecovery:
         from rclpy.time import Time
         from tf2_ros import TransformException
         started = time.monotonic()
-        until = started+3.0
+        until = started+timing(self.nav, 'recovery_snapshot_timeout_sec')
         while time.monotonic() < until:
             self.spin(gate, motion, watchdog)
             if self.latest is None or self.latest[0] < started:
                 continue
             msg = self.latest[1]
-            if not 0 <= self.age(msg.header.stamp) <= 0.8:
+            if not 0 <= self.age(msg.header.stamp) <= timing(self.nav, 'recovery_costmap_timeout_sec'):
                 continue
             try:
                 tf = self.tf_buffer.lookup_transform('odom', 'map', Time.from_msg(msg.header.stamp))
