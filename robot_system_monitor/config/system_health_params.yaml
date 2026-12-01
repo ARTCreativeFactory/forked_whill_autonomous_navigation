@@ -2,6 +2,6 @@ system_health_monitor:
   ros__parameters:
     # Observation only; these values do not authorize or inhibit motion.
     localization_warning_age_sec: 0.3
-    diagnostic_receive_timeout_sec: 10.0 # 1.5
-    velocity_command_warning_timeout_sec: 10.0 # 1.5
-    velocity_manager_status_timeout_sec: 10.0 # 1.5
+    diagnostic_receive_timeout_sec: 1.5
+    velocity_command_warning_timeout_sec: 1.5
+    velocity_manager_status_timeout_sec: 1.5
