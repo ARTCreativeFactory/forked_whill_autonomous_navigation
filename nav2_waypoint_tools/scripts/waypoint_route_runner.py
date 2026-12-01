@@ -27,7 +27,7 @@ import yaml
 from trajectory_waypoint_navigator import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
-from route_recovery import RouteRecovery, may_skip, join_paths
+from route_recovery import RouteRecovery, may_skip, join_paths, planar_transform
 from route_watchdog_client import WatchdogClient
 from route_health_monitor import (
     LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
@@ -327,6 +327,46 @@ def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdo
     ) <= tolerance
 
 
+def check_current_footprint(guard, gate, motion, watchdog):
+    """Screen the actual stopped pose, not a hypothetical future trajectory."""
+    guard.check_hold(gate, motion, watchdog)
+    local_grid, translation, map_yaw = guard.snapshot(gate, motion, watchdog)
+    current = guard.current_pose()
+    for label, grid, point in (
+            ('static map', guard.static_grid, current),
+            ('local costmap', local_grid, planar_transform(current, translation, map_yaw))):
+        safe, reason = grid.clearance_check(*point, guard.footprint, guard.clearance, True)
+        if not safe:
+            raise RuntimeError(
+                f'Current footprint unsafe in {label} at '
+                f'({current[0]:.3f}, {current[1]:.3f}, yaw={math.degrees(current[2]):.1f} deg): {reason}'
+            )
+    guard.check_hold(gate, motion, watchdog)
+    return current
+
+
+def local_connection(guard, target, gate, motion, watchdog):
+    """Generate a straight reference without prescribing a collision-free trajectory.
+
+    MPPI selects the actual local trajectory using the rolling costmap.
+    No fixed connection length, endpoint-in-window or hypothetical turn check.
+    """
+    x, y, _ = check_current_footprint(guard, gate, motion, watchdog)
+    tx, ty = target
+    distance = math.hypot(tx - x, ty - y)
+    if not math.isfinite(distance) or distance <= 0.0:
+        raise RuntimeError('Invalid connection geometry')
+    heading = math.atan2(ty - y, tx - x)
+    # Nominal 5 cm spacing; cap allocation, not the allowed travel distance.
+    count = max(1, min(20000, math.ceil(distance / 0.05)))
+    points = [(x + (tx - x) * i / count, y + (ty - y) * i / count, heading)
+              for i in range(count + 1)]
+    points[-1] = (tx, ty, heading)
+    guard.check_hold(gate, motion, watchdog)
+    require_healthy(gate, 'Health check failed after connection generation')
+    return points
+
+
 def check_position_goal_checker(params_file):
     with Path(params_file).open('r', encoding='utf-8') as stream:
         data = yaml.safe_load(stream)
@@ -345,7 +385,7 @@ def parse_args():
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--plan-preview', action='store_true', help='Ask Nav2 Planner for each segment, no motion')
     parser.add_argument('--global-route-dir', type=Path, help='Complete evaluated route directory (report.yaml, path.csv)')
-    parser.add_argument('--start-yaw-tolerance-deg', type=float, default=45.0, help='Initial heading tolerance for saved route')
+    parser.add_argument('--start-yaw-tolerance-deg', type=float, default=45.0, help='Deprecated; no initial heading restriction')
     parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
     parser.add_argument('--recovery-wait', type=float, default=5.0, help='Wait between obstacle checks [s]')
     parser.add_argument('--recovery-attempts', type=int, default=2, help='Maximum recovery attempts per target')
@@ -368,8 +408,6 @@ def parse_args():
         parser.error('Invalid clearance')
     if not 0.0 < args.yaw_tolerance_deg <= 180:
         parser.error('Invalid yaw tolerance')
-    if not 0.0 < args.start_yaw_tolerance_deg <= 180:
-        parser.error('Invalid start yaw tolerance')
     if args.enable_route_recovery and (args.global_route_dir is None or not args.execute or not args.route_control):
         parser.error('Recovery requires saved route execution with --route-control')
     if (not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60
@@ -548,16 +586,17 @@ def main():
             wait_stopped(nav, gate, motion)
 
         recovery = None
+        connection_guard = None
         carry = None
         consecutive_skips = 0
         if saved is not None:
+            connection_guard = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
+            gate.extra_gates += (*connection_guard.sensor_gates, connection_guard)
+            wait_for_gate(nav, gate)
+            wait_stopped(nav, gate, motion)
+            check_current_footprint(connection_guard, gate, motion, watchdog)
             if args.enable_route_recovery:
-                recovery = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
-                gate.extra_gates += (*recovery.sensor_gates, recovery)
-                wait_for_gate(nav, gate)
-                wait_stopped(nav, gate, motion)
-                recovery.snapshot(gate, motion, watchdog)
-            from types import SimpleNamespace
+                recovery = connection_guard
             from nav_msgs.msg import Path as NavPath
             from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
             qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -565,12 +604,6 @@ def main():
             route_pub = nav.create_publisher(NavPath, '/saved_global_route', qos)
             segment_pub = nav.create_publisher(NavPath, '/saved_global_segment', qos)
             route_pub.publish(make_path(nav, [p for segment in saved.values() for p in segment]))
-            first = filtered.waypoints[0]
-            verify_control_point(nav, tf_buffer, first, args.control_point_tolerance)
-            start_pose = next(iter(saved.values()))[0]
-            verify_control_point(nav, tf_buffer, SimpleNamespace(id=first.id, x=start_pose[0], y=start_pose[1]), args.control_point_tolerance)
-            if abs(normalized_angle(robot_yaw(tf_buffer) - start_pose[2])) > math.radians(args.start_yaw_tolerance_deg):
-                raise RuntimeError('Initial yaw differs from saved path; manually align before starting')
 
         events.send('started')
         accepted_by_id = {w.id: (w, pose) for w, pose in accepted}
@@ -583,39 +616,49 @@ def main():
             events.set_phase('planning', w.id)
             require_healthy(gate, 'Route health check failed before goal')
             if saved is not None:
+                watchdog.set_hold(True)
+                if not motion.stopped():
+                    wait_stopped(nav, gate, motion)
+
+                def follow_reference(reference):
+                    if len(reference) < 2:
+                        raise RuntimeError('Remaining reference has fewer than two poses')
+                    require_healthy(gate, 'Health check failed before FollowPath')
+                    path = make_path(nav, reference)
+                    segment_pub.publish(path)
+                    send_path(nav, path, controller_params['goal_checker_plugins'][0])
+                    release_for_task(nav, gate, watchdog)
+                    events.set_phase('navigating', w.id)
+                    outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
+                    wait_stopped(nav, gate, motion)
+                    # External cancellation is not an obstacle failure.
+                    if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
+                        raise RuntimeError('Unexpected FollowPath terminal result; stopped')
+                    return outcome
+
                 if w.id == filtered.waypoints[0].id:
-                    # Anchor is already occupied; still process its attributes below.
-                    state = 'succeeded'
+                    current = connection_guard.current_pose()
+                    offset = math.hypot(current[0] - w.x, current[1] - w.y)
+                    if offset <= args.control_point_tolerance:
+                        state = 'succeeded'
+                    else:
+                        points = local_connection(connection_guard, (w.x, w.y), gate, motion, watchdog)
+                        state = follow_reference(points)
+                    if state != 'succeeded':
+                        raise RuntimeError(f'Initial connection to {w.id} failed: {state}; stopped')
                 else:
                     points = saved[w.id]
-                    watchdog.set_hold(True)
-                    if not motion.stopped():
-                        wait_stopped(nav, gate, motion)
                     if carry is not None:
-                        # Carry contains the untraversed suffix to the skipped goal.
-                        # Do not jump to that goal or invent a straight connection.
+                        # Keep the ordered untraversed suffix after a skipped goal.
                         points = join_paths(carry, points)
                         points = recovery.remaining(points, gate, motion, watchdog)
                     else:
+                        current = connection_guard.current_pose()
                         x, y, _ = points[0]
-                        verify_control_point(nav, tf_buffer, SimpleNamespace(id=f'{w.id}:start', x=x, y=y), args.control_point_tolerance)
-
-                    def follow_reference(reference):
-                        if len(reference) < 2:
-                            raise RuntimeError('Remaining reference has fewer than two poses')
-                        require_healthy(gate, 'Health check failed before FollowPath')
-                        path = make_path(nav, reference)
-                        segment_pub.publish(path)
-                        send_path(nav, path, controller_params['goal_checker_plugins'][0])
-                        release_for_task(nav, gate, watchdog)
-                        events.set_phase('navigating', w.id)
-                        outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
-                        wait_stopped(nav, gate, motion)
-                        # External cancellation or an unrecognized result is not
-                        # an obstacle failure. A timeout has confirmed cancellation.
-                        if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
-                            raise RuntimeError('Unexpected FollowPath terminal result; stopped')
-                        return outcome
+                        offset = math.hypot(current[0] - x, current[1] - y)
+                        if offset > args.control_point_tolerance:
+                            connector = local_connection(connection_guard, (x, y), gate, motion, watchdog)
+                            points = join_paths(connector, points)
 
                     state = follow_reference(points)
                     if state != 'succeeded' and recovery is not None:
