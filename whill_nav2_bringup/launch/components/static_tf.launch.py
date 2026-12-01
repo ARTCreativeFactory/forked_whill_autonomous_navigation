@@ -8,7 +8,7 @@ def generate_launch_description():
         executable='static_transform_publisher',
         name='static_tf_base_link_to_os_sensor',
         arguments=[
-            '--x', '-0.12',
+            '--x', '0.00',
             '--y', '0.00',
             '--z', '0.70',
             '--roll', '0.0',
@@ -16,6 +16,22 @@ def generate_launch_description():
             '--yaw', '0.0',
             '--frame-id', 'base_link',
             '--child-frame-id', 'os_sensor',
+        ]
+    )
+
+    base_link_to_camera_link = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='static_tf_base_link_to_camera_link',
+        arguments=[
+            '--x', '0.50',
+            '--y', '-0.04',
+            '--z', '0.20',
+            '--roll', '0.0',
+            '--pitch', '0.0',
+            '--yaw', '0.0',
+            '--frame-id', 'base_link',
+            '--child-frame-id', 'camera_link',
         ]
     )
 
@@ -62,6 +78,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         base_link_to_os_sensor,
+        base_link_to_camera_link,
         base_link_to_base_footprint,
         *urg_tfs
     ])
