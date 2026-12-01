@@ -169,12 +169,14 @@ class ImuHealthGate(StampedInputGate):
 
 
 class WheelOdometryHealthGate:
-    """Require fresh wheel twist AND healthy driver diagnostics; WARN blocks motion."""
+    """Require fresh wheel twist; optionally require valid integrated pose."""
 
-    def __init__(self, node, timeout=0.20, diagnostic_timeout=0.30):
+    def __init__(self, node, timeout=0.20, diagnostic_timeout=0.30, *, require_pose=True):
         if not math.isfinite(diagnostic_timeout) or diagnostic_timeout <= 0:
             raise ValueError('Diagnostic timeout must be finite and positive')
+
         self.node = node
+        self.require_pose = require_pose
         self.timeout, self.diagnostic_timeout = timeout, diagnostic_timeout
         self.last_received = self.last_stamp = None
         self.invalid_reason = 'diagnostics not received'
@@ -214,10 +216,15 @@ class WheelOdometryHealthGate:
             valid_ages = all(math.isfinite(a) and 0 <= a <= self.timeout for a in ages)
         except (ValueError, KeyError, TypeError):
             valid_ages = False
-        valid = (diagnostic_level(status) == 0 and valid_ages
-                 and all(v.get(k) == 'true' for k in ('calibration_confirmed', 'twist_valid', 'pose_valid'))
-                 and v.get('power_on') == '1' and v.get('error') == '0')
-        self.invalid_reason = None if valid else f'level={diagnostic_level(status)}, {status.message}; {v}'
+        level = diagnostic_level(status)
+        pose_ok = level == 0 and v.get('pose_valid') == 'true'
+        pose_only_warn = (not self.require_pose and level == 1
+                        and v.get('pose_valid') == 'false'
+                        and status.message == 'twist valid; integrated pose lost across a gap')
+        valid = ((pose_ok or pose_only_warn) and valid_ages
+                and all(v.get(k) == 'true' for k in ('calibration_confirmed', 'twist_valid'))
+                and v.get('power_on') == '1' and v.get('error') == '0')
+        self.invalid_reason = None if valid else f'level={level}, {status.message}; {v}'
 
     def failure_reasons(self):
         reasons = self.odom.failure_reasons()
@@ -331,7 +338,8 @@ def localization_input_gates(node, mode, *, require_filtered_imu=False):
         raise ValueError(f'Unsupported localization mode: {mode!r}')
     gates = [ImuHealthGate(node)]
     if mode == 'ekf':
-        gates.append(WheelOdometryHealthGate(node))
+        # Both bundled EKF configurations fuse wheel twist, not integrated pose.
+        gates.append(WheelOdometryHealthGate(node, require_pose=False))
         if require_filtered_imu:
             gates.append(ImuHealthGate(node, topic='/imu/data', require_orientation=True))
     elif require_filtered_imu:
