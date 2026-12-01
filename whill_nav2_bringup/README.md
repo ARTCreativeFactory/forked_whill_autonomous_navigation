@@ -41,6 +41,7 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --route "/path/to/waypoints.yaml" \
   --map-yaml "/path/to/map.yaml" \
   --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
+  --global-route-dir "/path/to/global_route_directory" \
   --execute \
   --route-control \
   --localization-mode slam \
@@ -54,7 +55,7 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --route "/path/to/waypoints.yaml" \
   --map-yaml "/path/to/map.yaml" \
   --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
-  --global-route-dir "$HOME/data/selab/planning_results/20261130_143615" \
+  --global-route-dir "/path/to/global_route_directory" \
   --execute \
   --route-control \
   --localization-mode ekf \
