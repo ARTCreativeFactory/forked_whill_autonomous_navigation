@@ -151,7 +151,13 @@ colcon build --symlink-install --packages-select \
   nav2_waypoint_tools \
   robot_system_monitor \
   whill_wheel_odometry \
+  whill_web_monitor \
   whill_nav2_bringup
+```
+または
+```bash
+colcon build --symlink-install \
+  --packages-up-to whill_nav2_bringup
 ```
 
 ## Documentation

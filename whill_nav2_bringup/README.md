@@ -8,7 +8,10 @@ ros2 launch whill_nav2_bringup autonomous_navigation.launch.py \
   localization_mode:=slam \
   prior_2d_map:=/path/to/map.yaml \
   prior_3d_map:=/path/to/map.ply \
-  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml"
+  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml" \
+  enable_web_monitor:=true \
+  web_monitor_route_yaml:="$HOME/data/selab/nav2_map_csf/waypoints.yaml" \
+  web_monitor_enable_costmap:=true  
 ```
 
 EKFベース
@@ -17,7 +20,10 @@ ros2 launch whill_nav2_bringup autonomous_navigation.launch.py \
   localization_mode:=ekf \
   prior_2d_map:=/path/to/map.yaml \
   prior_3d_map:=/path/to/map.ply \
-  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml"
+  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml" \
+  enable_web_monitor:=true \
+  web_monitor_route_yaml:="$HOME/data/selab/nav2_map_csf/waypoints.yaml" \
+  web_monitor_enable_costmap:=true  
 ```
 
 - 起動後，RVizの「2D Pose Estimate」からロボットの初期位置・姿勢を設定する．
