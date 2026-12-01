@@ -70,12 +70,14 @@ class WaypointEventPublisher:
             data['waypoint_id'] = waypoint_id
         if reason is not None:
             data['reason'] = str(reason)
-        self.publisher.publish(String(data=json.dumps(data, ensure_ascii=False)))
         try:
             self.progress.event(event, waypoint_id, reason)
+            if not rclpy.ok(context=self.node.context):
+                return
+            self.publisher.publish(String(data=json.dumps(data, ensure_ascii=False)))
             self.publish_status()
         except Exception as error:
-            self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
+            print(f'Route telemetry unavailable: {error}', file=sys.stderr)
 
     def flush(self):
         # Prevent final completed/aborted events being lost at publisher shutdown.
