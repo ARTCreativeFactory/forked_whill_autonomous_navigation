@@ -23,6 +23,7 @@ class SafetyClient:
         self.mode, self.require_ekf_3d = mode, require_ekf_3d
         self.received = self.stamp = self.token = self.sequence = None
         self.error = 'safety heartbeat not received'
+        self.state = None
         self.armed = False
         self.latched = False
         self.subscription = node.create_subscription(
@@ -56,6 +57,11 @@ class SafetyClient:
             level = status.level
             if isinstance(level, bytes):
                 level = int.from_bytes(level, 'little')
+            permitted = level == 0 and status.message == 'ok'
+            state = values.get('safety_state', 'normal' if permitted else 'unsafe')
+            if state not in ('normal', 'degraded', 'unsafe') or permitted != (state != 'unsafe'):
+                raise ValueError('inconsistent safety state')
+            self.state = state
             if self.armed and (token != self.token or level != 0):
                 self.latched = True
             self.received, self.stamp = time.monotonic(), stamp
@@ -91,9 +97,14 @@ class SafetyClient:
     def healthy(self):
         return not self.failure_reasons()
 
+    def normal(self):
+        return self.state == 'normal' and not self.raw_reasons()
+
     def acknowledge(self):
         # Call only after a deliberate, stopped release/initialization.
         reasons = self.raw_reasons()
         if reasons:
             raise RuntimeError('; '.join(reasons))
+        if not self.normal():
+            raise RuntimeError('Fresh normal localization required to arm or acknowledge safety')
         self.armed, self.latched = True, False

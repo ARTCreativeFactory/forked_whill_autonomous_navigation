@@ -1,19 +1,26 @@
-"""Safety decisions from explicitly selected control-critical validators.
-
-No dependence on the observation-only /system/health topic. Warnings from
-that topic never change this policy's fault generation or motion permission.
-"""
+"""Independent permission decisions; diagnostic warnings do not latch faults."""
 from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class GateAssessment:
+    reasons: tuple
+    warnings: tuple = ()
 
 
 @dataclass(frozen=True)
 class SafetyDecision:
     reasons: tuple
     fault_generation: int
+    warnings: tuple = ()
 
     @property
     def permitted(self):
         return not self.reasons
+
+    @property
+    def state(self):
+        return 'unsafe' if self.reasons else 'degraded' if self.warnings else 'normal'
 
 
 class SafetyPolicy:
@@ -25,9 +32,12 @@ class SafetyPolicy:
         self.was_permitted = True
 
     def evaluate(self):
-        reasons = tuple(reason for gate in self.gates for reason in gate.failure_reasons())
+        assessments = [gate.assess() if callable(getattr(gate, 'assess', None))
+                       else GateAssessment(tuple(gate.failure_reasons())) for gate in self.gates]
+        reasons = tuple(reason for item in assessments for reason in item.reasons)
+        warnings = tuple(warning for item in assessments for warning in item.warnings)
         permitted = not reasons
         if self.was_permitted and not permitted:
             self.generation += 1
         self.was_permitted = permitted
-        return SafetyDecision(reasons, self.generation)
+        return SafetyDecision(reasons, self.generation, warnings)

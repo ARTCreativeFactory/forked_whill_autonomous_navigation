@@ -3,3 +3,12 @@ navigation_safety_controller:
     # Hard stop threshold, unchanged from the previous implementation.
     # A larger value requires validation of the localization error budget.
     localization_stop_timeout_sec: 1.5
+
+    # Default strict. Enable only after validating all limits for this robot/site.
+    # A zero budget is intentionally rejected if bridge is enabled.
+    allow_ekf_localization_bridge: false
+    bridge_max_age_sec: 0.0
+    bridge_max_distance_m: 0.0
+    bridge_max_rotation_rad: 0.0
+    bridge_max_xy_std_m: 0.0
+    bridge_max_yaw_std_rad: 0.0

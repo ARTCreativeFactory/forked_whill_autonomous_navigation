@@ -128,9 +128,11 @@ def wait_for_gate(nav, gate, max_wait=10.0):
     deadline = time.monotonic() + max_wait
     while time.monotonic() < deadline:
         rclpy.spin_once(nav, timeout_sec=0.1)
-        if gate.healthy():
+        safety = getattr(gate, 'safety', None)
+        if gate.healthy() and (safety is None or safety.normal()):
             return
     require_healthy(gate, 'Route startup health check timed out')
+    raise RuntimeError('Route startup requires normal safety state')
 
 def wait_stopped(nav, gate, motion, timeout=5.0):
     motion.reset_stop_confirmation()
@@ -313,7 +315,7 @@ def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=
 
     def ready():
         return (watchdog.active and watchdog.hold and watchdog.fault is None
-                and motion.stopped() and not gate.safety.raw_reasons())
+                and motion.stopped() and gate.safety.normal())
 
     def request_resume(_request, response):
         nonlocal requested, requested_token

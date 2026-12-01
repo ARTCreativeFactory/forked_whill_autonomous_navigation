@@ -28,15 +28,35 @@ class SafetyClientTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         self.client = SafetyClient(self.node, mode='ekf', require_ekf_3d=True)
 
-    def status(self, seq=1, generation=1, epoch='a', healthy=True, stamp=None, mode='ekf'):
+    def status(self, seq=1, generation=1, epoch='a', healthy=True, stamp=None, mode='ekf', state=None):
         stamp = self.node.ns if stamp is None else stamp
         status = DiagnosticStatus(name=STATUS, level=0 if healthy else 2,
             message='ok' if healthy else 'obstacle stale', values=[KeyValue(key=k, value=str(v)) for k, v in {
                 'epoch': epoch, 'fault_generation': generation, 'sequence': seq,
-                'localization_mode': mode, 'ekf_3d': 'true'}.items()])
+                'localization_mode': mode, 'ekf_3d': 'true',
+                'safety_state': state or ('normal' if healthy else 'unsafe')}.items()])
         msg = DiagnosticArray(status=[status])
         msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(stamp, 1_000_000_000)
         self.client.callback(msg)
+
+    def test_degraded_continues_only_after_normal_arm(self):
+        self.status(state='degraded')
+        self.assertTrue(self.client.healthy())
+        with self.assertRaises(RuntimeError):
+            self.client.acknowledge()
+        self.status(seq=2); self.client.acknowledge()
+        self.status(seq=3, state='degraded')
+        self.assertTrue(self.client.healthy())
+        self.assertFalse(self.client.normal())
+        self.assertFalse(self.client.latched)
+        with self.assertRaises(RuntimeError):
+            self.client.acknowledge()
+        self.status(seq=4)
+        self.assertTrue(self.client.normal())
+
+    def test_inconsistent_state_rejected(self):
+        self.status(state='unsafe')
+        self.assertFalse(self.client.healthy())
 
     def test_startup_fail_closed(self):
         self.assertFalse(self.client.healthy())

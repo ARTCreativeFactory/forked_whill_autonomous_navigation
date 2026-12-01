@@ -13,10 +13,11 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import Costmap
 from sensor_msgs.msg import PointCloud2
 
-from robot_system_monitor.health import (LocalizationHealthGate, UrgHealthGate,
+from robot_system_monitor.health import (UrgHealthGate,
     RobotMotionMonitor, StampedInputGate, localization_input_gates)
 from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
 from robot_system_monitor.safety_policy import SafetyPolicy
+from robot_system_monitor.localization_safety import LocalizationSafetyGate, BridgeLimits
 
 
 class CostmapHealthGate:
@@ -52,6 +53,7 @@ class NavigationSafetyController(Node):
         self.ekf_3d = self.declare_parameter('ekf_3d', self.mode == 'ekf').value
         self.epoch, self.sequence = uuid.uuid4().hex, 0
         self.last_reasons = None
+        self.last_state = None
         sensor_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                                 reliability=ReliabilityPolicy.BEST_EFFORT)
         obstacles = tuple(StampedInputGate(self, PointCloud2, topic,
@@ -62,7 +64,18 @@ class NavigationSafetyController(Node):
         localization_timeout = float(self.declare_parameter('localization_stop_timeout_sec', 1.5).value)
         if not math.isfinite(localization_timeout) or localization_timeout <= 0:
             raise ValueError('Invalid localization stop timeout')
-        self.policy = SafetyPolicy((LocalizationHealthGate(self, timeout=localization_timeout),
+        bridge_enabled = self.declare_parameter('allow_ekf_localization_bridge', False).value
+        budget_values = [float(self.declare_parameter(name, 0.0).value) for name in (
+            'bridge_max_age_sec', 'bridge_max_distance_m', 'bridge_max_rotation_rad',
+            'bridge_max_xy_std_m', 'bridge_max_yaw_std_rad')]
+        limits = None
+        if bridge_enabled:
+            if self.mode != 'ekf':
+                raise ValueError('Localization bridge is restricted to EKF mode')
+            limits = BridgeLimits(*budget_values)
+            if limits.max_age_sec <= localization_timeout:
+                raise ValueError('Bridge age must exceed the strict localization timeout')
+        self.policy = SafetyPolicy((LocalizationSafetyGate(self, localization_timeout, limits),
                       UrgHealthGate(self), RobotMotionMonitor(self),
                       *localization_input_gates(self, self.mode, require_filtered_imu=self.ekf_3d),
                       *obstacles, CostmapHealthGate(self)))
@@ -75,6 +88,12 @@ class NavigationSafetyController(Node):
         reasons = decision.reasons
         healthy = decision.permitted
         self.sequence += 1
+        if decision.state != self.last_state:
+            if decision.state == 'degraded':
+                self.get_logger().warning('Bounded localization bridge: ' + '; '.join(decision.warnings))
+            elif decision.state == 'normal' and self.last_state == 'degraded':
+                self.get_logger().info('Fresh localization restored')
+            self.last_state = decision.state
         if reasons != self.last_reasons:
             if healthy:
                 self.get_logger().info('Navigation safety healthy')
@@ -86,7 +105,8 @@ class NavigationSafetyController(Node):
             message='ok' if healthy else '; '.join(reasons),
             values=[KeyValue(key=k, value=str(v)) for k, v in {
                 'epoch': self.epoch, 'fault_generation': decision.fault_generation, 'sequence': self.sequence,
-                'localization_mode': self.mode, 'ekf_3d': str(self.ekf_3d).lower()}.items()])
+                'localization_mode': self.mode, 'ekf_3d': str(self.ekf_3d).lower(),
+                'safety_state': decision.state, 'warnings': '; '.join(decision.warnings)}.items()])
         msg = DiagnosticArray(status=[status])
         msg.header.stamp = self.get_clock().now().to_msg()
         self.publisher.publish(msg)
