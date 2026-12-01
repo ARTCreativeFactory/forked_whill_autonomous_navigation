@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WHILL Navigation Monitor</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <div class="eyebrow">READ-ONLY REMOTE MONITOR</div>
+    <h1>WHILL Navigation</h1>
+  </div>
+  <div class="connection"><span id="connection-dot" class="dot offline"></span><span id="connection-text">接続待機中</span></div>
+</header>
+<main class="layout">
+  <section class="map-card" aria-label="Navigation map">
+    <div class="section-head">
+      <div><h2>ナビゲーション地図</h2><p>現在位置・計画経路・Waypoint</p></div>
+      <div class="map-tools">
+        <button type="button" id="zoom-in" aria-label="拡大">＋</button>
+        <button type="button" id="zoom-out" aria-label="縮小">－</button>
+        <button type="button" id="fit">全体</button>
+        <button type="button" id="follow" class="selected">追従 ON</button>
+      </div>
+    </div>
+    <div id="map-wrap" class="map-wrap">
+      <canvas id="map-canvas" aria-label="2D地図とWHILL位置"></canvas>
+      <div id="map-overlay" class="map-overlay">地図を読み込み中…</div>
+      <div class="map-legend"><span class="legend-path">経路</span><span class="legend-trace">接続後の軌跡</span><span class="legend-obstacle">障害物</span><span>■ 一時停止</span><span>◆ 速度設定</span><span>橙線：設定速度区間</span></div>
+    </div>
+    <p class="small muted">紫：受信した保存済み大域経路 ／ 橙：最後に受信した参照区間（表示参考）</p>
+    <div class="map-footer"><span id="position">位置：未取得</span><span id="map-scale">—</span></div>
+  </section>
+  <aside class="sidebar">
+    <section class="panel">
+      <div class="panel-title"><h2>システム状態</h2><span id="ready-state" class="chip unknown">確認中</span></div>
+      <div class="status-grid">
+        <div class="stat"><span class="stat-label">WHILL</span><strong id="whill" class="unknown">未取得</strong><span id="whill-detail" class="small muted">未取得</span></div>
+        <div class="stat"><span class="stat-label">自己位置推定</span><strong id="localization" class="unknown">未取得</strong></div>
+        <div class="stat"><span class="stat-label">Nav2</span><strong id="nav2" class="unknown">未取得</strong></div>
+        <div class="stat"><span class="stat-label">速度（推定）</span><strong id="speed">— m/s</strong></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-title"><h2>走行安全判定</h2><strong id="navigation-safety" class="unknown">未取得</strong></div>
+      <p id="navigation-safety-detail" class="small muted">未取得</p>
+      <p class="small muted">判定元：/navigation/safety_status（Webから制御しない）</p>
+      <h2>システム健全性</h2>
+      <div id="health-rows" class="small">未取得</div>
+      <p class="small muted">判定元：/system/health</p>
+    </section>
+    <section class="panel">
+      <div class="panel-title"><h2>Waypoint</h2><span id="mission-phase" class="chip unknown">待機中</span></div>
+      <div class="progress-head"><strong id="mission-fraction">0 / 0</strong><span id="mission-percent">0%</span></div>
+      <div class="progress-track"><div id="mission-progress" class="progress-bar"></div></div>
+      <p id="mission-current" class="small">走行開始を待機しています</p>
+      <p id="mission-source" class="small muted">経路状態：未取得</p>
+      <p id="last-waypoint-event" class="small muted">受信イベント：未取得</p>
+      <p id="mission-next" class="small">次の登録点：—</p>
+      <p id="mission-description" class="small"></p>
+      <p id="mission-wait" class="small">停止残り時間：—</p>
+      <div class="status-grid">
+        <div class="stat"><span class="stat-label">Nav2速度制限</span><strong id="route-speed">—</strong></div>
+        <div class="stat"><span class="stat-label">速度指令管理前進上限</span><strong id="velocity-command-speed">—</strong></div>
+        <div class="stat"><span class="stat-label">最終速度指令</span><strong id="velocity-command-output">—</strong></div>
+        <div class="stat"><span class="stat-label">停止要求・出力抑止</span><strong id="velocity-command-hold">—</strong></div>
+      </div>
+      <p id="velocity-command-detail" class="small muted">速度指令管理状態：未取得</p>
+      <p id="mission-reason" class="small warning-text" hidden></p>
+    </section>
+    <section class="panel">
+      <div class="panel-title"><h2>センサ</h2><span class="muted small">通信・診断状態</span></div>
+      <div class="sensor-list">
+        <div><span>Ouster</span><span id="ouster" class="unknown">未取得</span></div>
+        <div><span>URG 前方</span><span id="urg_front" class="unknown">未取得</span></div>
+        <div><span>URG 左</span><span id="urg_left" class="unknown">未取得</span></div>
+        <div><span>URG 右</span><span id="urg_right" class="unknown">未取得</span></div>
+        <div><span>Ouster 障害物</span><span id="ouster_obstacles" class="unknown">未取得</span></div>
+        <div><span>Ouster クリアリング</span><span id="ouster_clearing" class="unknown">未取得</span></div>
+        <div><span>走行オドメトリ</span><span id="odom" class="unknown">未取得</span></div>
+      </div>
+    </section>
+    <section class="panel performance-panel">
+      <div class="panel-title"><h2>システム負荷</h2><span id="performance-status" class="chip unknown">未取得</span></div>
+      <div class="status-grid">
+        <div class="stat"><span class="stat-label">CPU 全体</span><strong id="performance-cpu">— %</strong></div>
+        <div class="stat"><span class="stat-label">CPU 最大コア</span><strong id="performance-core">— %</strong></div>
+        <div class="stat"><span class="stat-label">メモリ使用率</span><strong id="performance-memory">— %</strong></div>
+        <div class="stat"><span class="stat-label">メモリ使用量</span><strong id="performance-memory-used">— GiB</strong></div>
+      </div>
+
+      <details>
+        <summary>プロセス別の負荷</summary>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="プロセス別の負荷">
+          <table class="performance-table">
+            <thead><tr><th scope="col">プロセス</th><th scope="col">数</th><th scope="col">CPU %</th><th scope="col">RSS MiB</th></tr></thead>
+            <tbody id="performance-processes"><tr><td colspan="4">未取得</td></tr></tbody>
+          </table>
+        </div>
+        <p class="performance-help">CPUは複数コア使用時に100%を超えます。RSSはプロセスの使用メモリです。数が0の場合は未検出です。</p>
+      </details>
+    </section>
+    <section class="panel performance-panel topic-panel">
+      <div class="panel-title"><h2>ROS 2 トピック・TF監視</h2><span id="topic-summary" class="small muted">未取得</span></div>
+      <div class="topic-controls">
+        <label>分類 <select id="topic-filter"><option value="all">すべて</option></select></label>
+        <label><input type="checkbox" id="topic-issues"> 異常・未取得のみ</label>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="トピック・TF受信状況">
+        <table class="performance-table topic-table">
+          <thead><tr><th scope="col">トピック / TF</th><th scope="col">状態</th><th scope="col">受信 Hz</th><th scope="col">目安 Hz</th><th scope="col">最大間隔 ms</th><th scope="col">受信経過 ms</th><th scope="col">Header差 ms</th><th scope="col">最大Header差 ms</th><th scope="col">Stamp停滞 ms</th></tr></thead>
+          <tbody id="performance-topics"><tr><td colspan="9">未取得</td></tr></tbody>
+        </table>
+      </div>
+      <p class="performance-help">受信時刻は監視ノードのコールバック基準。Header差はROS時刻との差で、負値は未来時刻です。送信時刻や純粋な通信遅延とは限りません。共有計測はAnnouncerの5秒窓・採取時点の値。静的TFは受信有無のみ。イベント型・非使用モードは周期異常判定の対象外です。</p>
+    </section>
+
+    <section class="panel note">
+      <div class="panel-title"><h2>通信状態</h2></div>
+      <p id="last-update">最終更新：なし</p>
+      <p class="small muted">本画面は監視専用です。非常停止・安全機能の代わりにはなりません。通信断時の状態表示は参考情報です。</p>
+    </section>
+  </aside>
+</main>
+</body>
+</html>

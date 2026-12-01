@@ -282,6 +282,8 @@ class SystemStatusAnnouncer(Node):
         }
 
         self.whill_power_ok = False
+        self.whill_power_on = None
+        self.whill_error_code = None
         self.whill_power_announced = None
 
         self.last_status = ''
@@ -480,6 +482,8 @@ class SystemStatusAnnouncer(Node):
 
     def on_whill(self, msg):
         self.mark('whill', msg)
+        self.whill_power_on = bool(msg.power_on)
+        self.whill_error_code = int(msg.error)
 
         self.whill_power_ok = (
             bool(msg.power_on)
@@ -740,7 +744,8 @@ class SystemStatusAnnouncer(Node):
         feed = dict(self.feed_states)
         whill_seen = feed.get('whill') == 'ok'
         whill = {'state': ('ok' if self.whill_power_ok else 'error') if whill_seen else 'unknown',
-                 'power_on': self.whill_power_ok if whill_seen else None}
+                 'power_on': self.whill_power_on if whill_seen else None,
+                 'error': self.whill_error_code if whill_seen else None}
         localization = {'state': 'ok' if self.localized else
                         ('warning' if self.last_status else 'unknown'),
                         'detail': self.last_status[:100]}

@@ -33,6 +33,28 @@ def generate_launch_description():
     )
 
     # =========================================================
+    # Web Monitor
+    # =========================================================
+    web_monitor = IncludeLaunchDescription(
+        AnyLaunchDescriptionSource(
+            PathJoinSubstitution([
+                FindPackageShare('whill_web_monitor'),
+                'launch',
+                'web_monitor.launch.py',
+            ])
+        ),
+        condition=IfCondition(LaunchConfiguration('enable_web_monitor')),
+        launch_arguments={
+            'map_yaml': LaunchConfiguration('prior_2d_map'),
+            'route_yaml': LaunchConfiguration('web_monitor_route_yaml'),
+            'bind_address': LaunchConfiguration('web_monitor_bind_address'),
+            'port': LaunchConfiguration('web_monitor_port'),
+            'enable_costmap': LaunchConfiguration('web_monitor_enable_costmap'),
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+        }.items(),
+    )
+
+    # =========================================================
     # WHILL Driver
     # =========================================================
     whill_driver = IncludeLaunchDescription(
@@ -248,6 +270,11 @@ def generate_launch_description():
     # Launch
     # =========================================================
     return LaunchDescription([
+        DeclareLaunchArgument('enable_web_monitor', default_value='false'),
+        DeclareLaunchArgument('web_monitor_route_yaml', default_value=''),
+        DeclareLaunchArgument('web_monitor_bind_address', default_value='127.0.0.1'),
+        DeclareLaunchArgument('web_monitor_port', default_value='8765'),
+        DeclareLaunchArgument('web_monitor_enable_costmap', default_value='false'),
 
         DeclareLaunchArgument(
             'enable_voice_announcements',
@@ -365,6 +392,7 @@ def generate_launch_description():
         ),
 
         system_status_announcer,
+        web_monitor,
 
         whill_driver,
         static_tf,

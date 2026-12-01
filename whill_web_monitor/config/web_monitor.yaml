@@ -1,0 +1,15 @@
+web_monitor:
+  ros__parameters:
+    # Loopback only by default. Bind to a trusted LAN/Tailscale IP for tablet access.
+    bind_address: '127.0.0.1'
+    port: 8765
+    map_yaml: ''
+    route_yaml: ''
+    pose_rate_hz: 2.0
+    stream_rate_hz: 2.0
+    costmap_rate_hz: 1.0
+    enable_costmap: false
+    data_timeout_sec: 3.0
+    max_web_clients: 4
+    plan_topic: '/plan'
+    local_costmap_topic: '/local_costmap/costmap'

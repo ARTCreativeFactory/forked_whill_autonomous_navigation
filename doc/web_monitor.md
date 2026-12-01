@@ -35,3 +35,7 @@ ros2 launch whill_web_monitor web_monitor.launch.py \
   route_yaml:='/home/selab/data/bikan_indoor/maps/waypoints.yaml' \
   bind_address:=192.168.40.95
 ```
+
+## Integrated launch (optional)
+
+`enable_web_monitor:=true` starts the read-only Web Monitor from `autonomous_navigation.launch.py`. Set `web_monitor_route_yaml`, `web_monitor_bind_address`, `web_monitor_port`, and `web_monitor_enable_costmap` as needed. The Web Monitor displays producer diagnostics and does not determine navigation safety.
