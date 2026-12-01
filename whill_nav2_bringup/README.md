@@ -54,12 +54,15 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --route "/path/to/waypoints.yaml" \
   --map-yaml "/path/to/map.yaml" \
   --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
+  --global-route-dir "$HOME/data/selab/planning_results/20261130_143615" \
   --execute \
   --route-control \
   --localization-mode ekf \
   --ekf-3d \
-  --initial-speed-limit 0.25 \
-  --control-point-tolerance 0.25
+  --initial-speed-limit 0.15 \
+  --control-point-tolerance 0.25 \
+  --enable-route-recovery \
+  --results-file "$HOME/path/to/execution_results/$(date +%Y%m%d_%H%M%S).yaml"
 ```
 
 ---

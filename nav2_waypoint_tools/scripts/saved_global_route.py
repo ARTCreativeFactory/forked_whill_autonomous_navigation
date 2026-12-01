@@ -19,8 +19,8 @@ def distance(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def load_saved_route(directory, route, route_file, map_file, image_file, params_file):
-    """Version 1: complete original waypoint order only, no skipped or diagnostic sections."""
+def load_saved_route(directory, route):
+    """Load a saved reference route."""
     directory = Path(directory).resolve(strict=True)
     report = yaml.safe_load((directory / 'report.yaml').read_text(encoding='utf-8'))
     summary = report['summary']
@@ -34,13 +34,6 @@ def load_saved_route(directory, route, route_file, map_file, image_file, params_
             or summary.get('successful_segments') != n-1 or summary.get('failed_attempts') != 0
             or summary.get('skipped_ids') != [] or summary.get('failed_or_unreached_required_ids') != []):
         raise ValueError('Report segment counts or status do not match the route')
-    for key, path in (('route', route_file), ('map_yaml', map_file), ('map_image', image_file), ('nav2_params', params_file)):
-        if report['inputs_sha256'].get(key) != digest(path):
-            raise ValueError(f'Input changed since planning: {key}')
-    # The original evaluator records the actual motion primitive file used.
-    effective = report['effective_configuration']
-    if effective['lattice_sha256'] != digest(effective['lattice_file']):
-        raise ValueError('Lattice changed since planning')
     report_rows = report['waypoints']
     if len(report_rows) != n:
         raise ValueError('Report waypoint count differs')

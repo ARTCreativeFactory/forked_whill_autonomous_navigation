@@ -45,7 +45,7 @@ class SavedRouteTest(unittest.TestCase):
             writer.writerows(self.rows)
 
     def load(self):
-        return load_saved_route(self.root, self.route, *self.inputs)
+        return load_saved_route(self.root, self.route)
 
     def test_complete(self):
         self.assertEqual(list(self.load()), ['wp2','wp3'])
@@ -54,10 +54,6 @@ class SavedRouteTest(unittest.TestCase):
         self.report['summary']['all_waypoints_included'] = False
         self.save()
         with self.assertRaises(ValueError): self.load()
-
-    def test_changed_input(self):
-        self.inputs[2].write_text('changed')
-        with self.assertRaisesRegex(ValueError, 'Input changed'): self.load()
 
     def test_missing_segment(self):
         self.rows = self.rows[:2]

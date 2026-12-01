@@ -447,7 +447,7 @@ def main():
         if skipped:
             raise ValueError('A saved route cannot skip newly unsafe waypoints; regenerate the plan')
         directory = args.global_route_dir.expanduser().resolve(strict=True)
-        saved = load_saved_route(directory, route, args.route, map_file, grid.image_path, params_file)
+        saved = load_saved_route(directory, route)
         log = (args.results_file or args.route.expanduser().with_suffix('.results.yaml')).expanduser().resolve()
         if args.execute and (log.exists() or log.is_relative_to(directory) or log in {map_file, grid.image_path.resolve(), params_file, args.route.expanduser().resolve()}):
             raise ValueError('Choose a new --results-file outside the planning directory')
