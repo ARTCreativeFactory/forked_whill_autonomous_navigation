@@ -263,7 +263,7 @@ function showState(data) {
     const value = data.sensors?.[key] || 'unknown';setValue(key,labelState(value),classState(value));
   }
   const m = data.mission || {};
-  const phaseLabels = {idle:'待機中',preflight:'事前確認',planning:'経路計画',running:'走行中（推定）',navigating:'走行処理中',retrying:'再試行',aligning:'姿勢合わせ',stopping:'停止確認中',at_waypoint:'到達・処理中',waiting:'一時停止中',applying_speed:'速度設定中',finalizing:'終了処理',completed:'完了',aborted:'中止',safety_warning:'要確認',unknown:'状態不明'};
+  const phaseLabels = {idle:'待機中',preflight:'事前確認',planning:'経路計画',running:'走行中（推定）',navigating:'走行処理中',retrying:'再試行',aligning:'姿勢合わせ',stopping:'停止確認中', safe_hold: '安全停止中', at_waypoint:'到達・処理中',waiting:'一時停止中',applying_speed:'速度設定中',finalizing:'終了処理',completed:'完了',aborted:'中止',safety_warning:'要確認',unknown:'状態不明'};
   const known = [m.total,m.reached,m.skipped].every(Number.isInteger);
   const done = known ? m.reached + m.skipped : null, total = known ? m.total : null;
   const progress = known && total > 0 ? Math.round(100*done/total) : 0;

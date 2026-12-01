@@ -48,7 +48,8 @@ class MonitorState:
             return True
 
     def route_status(self, data):
-        phases = {'preflight', 'planning', 'navigating', 'retrying', 'aligning', 'stopping',
+        phases = {'preflight', 'planning', 'navigating', 'retrying',
+                  'aligning', 'stopping', 'safe_hold',
                   'at_waypoint', 'waiting', 'applying_speed', 'finalizing',
                   'completed', 'aborted', 'safety_warning'}
         if not isinstance(data, dict) or data.get('schema_version') != 1:
