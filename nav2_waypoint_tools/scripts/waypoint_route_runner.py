@@ -29,10 +29,9 @@ from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
 from route_recovery import RouteRecovery, may_skip, join_paths, planar_transform
 from route_watchdog_client import WatchdogClient
-from route_health_monitor import (
-    LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
-    UrgHealthGate, require_healthy, localization_input_gates,
-)
+from navigation_safety.health import RobotMotionMonitor, UrgHealthGate, require_healthy
+from navigation_safety.client import SafetyClient
+from route_recovery import remaining_path
 
 from nav2_msgs.msg import SpeedLimit
 
@@ -278,10 +277,91 @@ def release_for_task(nav, gate, watchdog):
             watchdog.set_hold(False)
 
 
-def wait_nav_task(nav, gate, timeout, watchdog=None):
+class RouteSafetyGate:
+    def __init__(self, safety, motion, watchdog):
+        self.safety, self.motion, self.watchdog = safety, motion, watchdog
+
+    def failure_reasons(self):
+        reasons = self.safety.failure_reasons() + self.motion.failure_reasons()
+        if not self.watchdog.active:
+            reasons.append('watchdog: inactive')
+        if self.watchdog.fault is not None:
+            reasons.append(f'watchdog: {self.watchdog.fault}')
+        return reasons
+
+    def healthy(self):
+        return not self.failure_reasons()
+
+
+class SafetyPause(RuntimeError):
+    pass
+
+
+def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=120.0):
+    """Cancel the active goal and retain hold until a deliberate resume request."""
+    from std_srvs.srv import Trigger
+    watchdog.set_hold(True)
+    if not cancel_and_confirm(nav):
+        raise RuntimeError('Safety pause: action cancellation not confirmed')
+    motion.reset_stop_confirmation()
+    events.set_phase('safe_hold')
+    nav.get_logger().warning(f'SAFE HOLD: {reason}; resume service requires healthy inputs and confirmed stop')
+    ready_since = ready_token = None
+    requested = False
+    requested_token = None
+    deadline = time.monotonic() + timeout
+
+    def ready():
+        return (watchdog.active and watchdog.hold and watchdog.fault is None
+                and motion.stopped() and not gate.safety.raw_reasons())
+
+    def request_resume(_request, response):
+        nonlocal requested, requested_token
+        if (ready_since is None or time.monotonic() - ready_since < 0.5
+                or ready_token != gate.safety.token or not ready()):
+            response.success = False
+            response.message = 'Not ready: hold, healthy sensors and confirmed stop required'
+        else:
+            requested, requested_token = True, gate.safety.token
+            response.success = True
+            response.message = 'Resume requested; remaining path and footprint will be checked'
+        return response
+
+    service = nav.create_service(Trigger, '/navigation/resume', request_resume)
+    try:
+        while rclpy.ok() and time.monotonic() < deadline:
+            rclpy.spin_once(nav, timeout_sec=0.05)
+            watchdog.assert_healthy()
+            if not ready():
+                ready_since, ready_token, requested = None, None, False
+                continue
+            if ready_since is None or ready_token != gate.safety.token:
+                ready_since, ready_token, requested = time.monotonic(), gate.safety.token, False
+            if requested and requested_token == gate.safety.token:
+                watchdog.acknowledge_safety()
+                if not ready() or requested_token != gate.safety.token:
+                    ready_since, ready_token, requested = None, None, False
+                    continue
+                gate.safety.acknowledge()
+                require_healthy(gate, 'Safety resume validation failed')
+                return
+            if requested:
+                ready_since, ready_token, requested = None, None, False
+        raise RuntimeError('Safety pause: resume timed out; stopped')
+    finally:
+        nav.destroy_service(service)
+
+
+def wait_nav_task(nav, gate, timeout, watchdog=None, *, allow_safety_pause=False):
     started = time.monotonic()
     while rclpy.ok():
         completed = nav.isTaskComplete()
+        if allow_safety_pause:
+            safety_reasons = gate.safety.failure_reasons()
+            if watchdog.safety_latched:
+                safety_reasons.append('watchdog: safety fault latched')
+            if safety_reasons:
+                raise SafetyPause('; '.join(safety_reasons))
         require_healthy(gate, 'Route health check failed during navigation')
         if completed:
             if watchdog is not None:
@@ -392,12 +472,15 @@ def parse_args():
     parser.add_argument('--initial-speed-limit', type=float, default=0.25, help='Initial route speed limit [m/s]')
     parser.add_argument('--control-point-tolerance', type=float, default=0.25, help='Position tolerance for attributed waypoints [m]')
     parser.add_argument('--max-goal-time', type=float, default=120.0, help='Per-goal timeout [s]')
+    parser.add_argument('--safety-resume-timeout', type=float, default=120.0, help='Explicit resume wait after a safety pause [s]')
     parser.add_argument('--max-retries', type=int, default=1, help='Additional attempts for optional goals')
     parser.add_argument('--yaw-tolerance-deg', type=float, default=15.0, help='Required terminal yaw tolerance [deg]')
     parser.add_argument('--results-file', type=Path, help='Execution result log YAML')
     parser.add_argument('--localization-mode', choices=['slam', 'ekf'], default='slam', help='Localization method used by bringup')
     parser.add_argument('--ekf-3d', action='store_true', help='Require filtered IMU orientation for 3-D EKF')
     args = parser.parse_args()
+    if not math.isfinite(args.safety_resume_timeout) or not 1 <= args.safety_resume_timeout <= 600:
+        parser.error('Invalid safety resume timeout')
     if args.max_goal_time <= 0 or not math.isfinite(args.max_goal_time) or args.max_retries < 0 or args.max_retries > 5:
         parser.error('Invalid goal timeout or retry count')
     if args.clearance < 0 or not math.isfinite(args.clearance):
@@ -501,7 +584,8 @@ def main():
     rclpy.init()
     nav = BasicNavigator(node_name='waypoint_route_runner')
     events = WaypointEventPublisher(nav, route.waypoints) if args.execute else None
-    gate = UrgHealthGate(nav) if args.execute else None
+    safety = SafetyClient(nav, mode=args.localization_mode, require_ekf_3d=args.ekf_3d) if args.route_control else None
+    gate = safety if safety is not None else (UrgHealthGate(nav) if args.execute else None)
     tf_buffer = Buffer() if args.execute else None
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False) if args.execute else None
     watchdog = None
@@ -561,17 +645,8 @@ def main():
                 nav, initial_limit=args.initial_speed_limit,
             )
             watchdog.start()
-            localization_gate = LocalizationHealthGate(nav)
             motion = RobotMotionMonitor(nav)
-            input_gates = localization_input_gates(
-                nav,
-                args.localization_mode,
-                require_filtered_imu=args.ekf_3d,
-            )
-            gate = RouteHealthGate(
-                gate, localization_gate, motion, watchdog,
-                extra_gates=input_gates,
-            )
+            gate = RouteSafetyGate(safety, motion, watchdog)
             speed_publisher = RouteSpeedPublisher(
                 nav, args.initial_speed_limit,
             )
@@ -587,7 +662,7 @@ def main():
         consecutive_skips = 0
         if saved is not None:
             connection_guard = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
-            gate.extra_gates += (*connection_guard.sensor_gates, connection_guard)
+            # Costmap snapshots are still checked locally before movement/recovery.
             wait_for_gate(nav, gate)
             wait_stopped(nav, gate, motion)
             if args.enable_route_recovery:
@@ -600,6 +675,8 @@ def main():
             segment_pub = nav.create_publisher(NavPath, '/saved_global_segment', qos)
             route_pub.publish(make_path(nav, [p for segment in saved.values() for p in segment]))
 
+        if safety is not None:
+            safety.acknowledge()
         events.send('started')
         accepted_by_id = {w.id: (w, pose) for w, pose in accepted}
         for original in route.waypoints:
@@ -616,20 +693,33 @@ def main():
                     wait_stopped(nav, gate, motion)
 
                 def follow_reference(reference):
-                    if len(reference) < 2:
-                        raise RuntimeError('Remaining reference has fewer than two poses')
-                    require_healthy(gate, 'Health check failed before FollowPath')
-                    check_current_footprint(connection_guard, gate, motion, watchdog)
-                    path = make_path(nav, reference)
-                    segment_pub.publish(path)
-                    send_path(nav, path, controller_params['goal_checker_plugins'][0])
-                    release_for_task(nav, gate, watchdog)
-                    events.set_phase('navigating', w.id)
-                    outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog)
-                    wait_stopped(nav, gate, motion)
-                    if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
-                        raise RuntimeError('Unexpected FollowPath terminal result; stopped')
-                    return outcome
+                    # One explicit resume per reference attempt; never convert a health fault into a skip.
+                    for attempt in range(2):
+                        if len(reference) < 2:
+                            raise RuntimeError('Remaining reference has fewer than two poses')
+                        require_healthy(gate, 'Health check failed before FollowPath')
+                        check_current_footprint(connection_guard, gate, motion, watchdog)
+                        path = make_path(nav, reference)
+                        segment_pub.publish(path)
+                        send_path(nav, path, controller_params['goal_checker_plugins'][0])
+                        release_for_task(nav, gate, watchdog)
+                        events.set_phase('navigating', w.id)
+                        try:
+                            outcome = wait_nav_task(nav, gate, args.max_goal_time, watchdog,
+                                                    allow_safety_pause=True)
+                        except SafetyPause as error:
+                            if attempt:
+                                raise RuntimeError(f'Repeated safety fault: {error}') from error
+                            wait_for_safety_resume(nav, gate, motion, watchdog, events,
+                                                   error, args.safety_resume_timeout)
+                            reference = remaining_path(reference, connection_guard.current_pose(),
+                                                       args.recovery_max_offset)
+                            continue
+                        wait_stopped(nav, gate, motion)
+                        if outcome == 'failed' and nav.getResult() != TaskResult.FAILED:
+                            raise RuntimeError('Unexpected FollowPath terminal result; stopped')
+                        return outcome
+                    raise RuntimeError('Safety resume failed; stopped')
 
                 if w.id == filtered.waypoints[0].id:
                     current = connection_guard.current_pose()

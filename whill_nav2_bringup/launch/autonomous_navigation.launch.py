@@ -157,12 +157,25 @@ def generate_launch_description():
     # =========================================================
     # 速度監視
     # =========================================================
+    navigation_safety_monitor = Node(
+        package='robot_system_monitor',
+        executable='navigation_safety_monitor.py',
+        name='navigation_safety_monitor',
+        output='screen',
+        parameters=[{
+            'localization_mode': LaunchConfiguration('localization_mode'),
+            'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+        }],
+    )
+
     cmd_vel_watchdog = Node(
         package='cmd_vel_watchdog',
         executable='cmd_vel_watchdog.py',
         name='cmd_vel_watchdog',
         output='screen',
-        parameters=[LaunchConfiguration('cmd_vel_watchdog_params_file')],
+        parameters=[LaunchConfiguration('cmd_vel_watchdog_params_file'), {
+            'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+        }],
     )
 
     # =========================================================
@@ -340,6 +353,7 @@ def generate_launch_description():
             ouster_obstacle_filter,
             urg_front_obstacle_filter,
             urg_side_obstacle_filter,
+            navigation_safety_monitor,
             cmd_vel_watchdog,
             system_performance_monitor,
             nav2,

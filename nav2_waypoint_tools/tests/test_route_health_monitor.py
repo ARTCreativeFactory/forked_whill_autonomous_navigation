@@ -9,8 +9,8 @@ from unittest.mock import patch
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
-from route_health_monitor import (
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'robot_system_monitor'))
+from navigation_safety.health import (
     LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
     UrgHealthGate, require_healthy,
 )
@@ -29,10 +29,12 @@ class FakeNode:
 def localization_status(level=DiagnosticStatus.OK, message='ok', **overrides):
     values = dict(has_converged='true', map_received='true', initialpose_received='true')
     values.update(overrides)
-    return DiagnosticArray(status=[DiagnosticStatus(
+    msg = DiagnosticArray(status=[DiagnosticStatus(
         name='lidar_localization_ros2/alignment', level=level, message=message,
         values=[KeyValue(key=key, value=value) for key, value in values.items()],
     )])
+    msg.header.stamp.sec = 10
+    return msg
 
 
 def urg_status():
@@ -51,7 +53,7 @@ def odometry(sec=10, nanosec=0):
 
 class HealthMonitorTests(unittest.TestCase):
     def setUp(self):
-        self.clock = patch('route_health_monitor.time.monotonic', return_value=100.0).start()
+        self.clock = patch('navigation_safety.health.time.monotonic', return_value=100.0).start()
         self.addCleanup(patch.stopall)
         self.node = FakeNode()
         self.urg = UrgHealthGate(self.node)

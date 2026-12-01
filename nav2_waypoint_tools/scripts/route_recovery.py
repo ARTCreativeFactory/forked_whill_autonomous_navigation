@@ -88,17 +88,12 @@ class RouteRecovery:
     def __init__(self, nav, tf_buffer, static_grid, footprint, clearance, args):
         from nav2_msgs.msg import Costmap
         from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
-        from sensor_msgs.msg import PointCloud2
-        from route_health_monitor import StampedInputGate
         self.nav, self.tf_buffer, self.static_grid = nav, tf_buffer, static_grid
         self.footprint, self.clearance, self.args = footprint, clearance, args
         self.latest = None
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.VOLATILE,
                          reliability=ReliabilityPolicy.RELIABLE)
         self.subscription = nav.create_subscription(Costmap, '/local_costmap/costmap_raw', self.callback, qos)
-        self.sensor_gates = tuple(StampedInputGate(nav, PointCloud2, topic,
-            lambda msg: None if msg.header.frame_id else 'empty frame', timeout=0.8)
-            for topic in ('/ouster/obstacles', '/urg_front/obstacles', '/urg_left/obstacles', '/urg_right/obstacles'))
 
     def callback(self, msg):
         self.latest = (time.monotonic(), msg)
@@ -119,7 +114,7 @@ class RouteRecovery:
         return []
 
     def check_hold(self, gate, motion, watchdog):
-        from route_health_monitor import require_healthy
+        from navigation_safety.health import require_healthy
         require_healthy(gate, 'Saved route recovery health check failed')
         if not watchdog.hold or not motion.stopped():
             raise RuntimeError('Recovery requires confirmed stop and watchdog hold')

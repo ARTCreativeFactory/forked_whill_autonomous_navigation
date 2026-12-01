@@ -5,6 +5,7 @@ cmd_vel_watchdog:
 
     command_timeout_sec: 0.4
     localization_timeout_sec: 1.5
+    safety_timeout_sec: 0.5
     publish_frequency: 20.0
 
     max_forward_speed: 0.35
@@ -12,8 +13,8 @@ cmd_vel_watchdog:
     max_angular_speed: 0.5
 
     route_speed_limit: 0.35
-    route_hold: false
-    require_route_control: false
+    route_hold: true
+    require_route_control: true
     route_timeout_sec: 1.0
     route_session: ""
     route_sequence: -1

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import json
 import math
 import time
 import uuid
@@ -8,6 +9,8 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.parameter import Parameter
 from rcl_interfaces.srv import SetParametersAtomically
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
 
 
 class WatchdogClient:
@@ -24,6 +27,10 @@ class WatchdogClient:
         self.active = False
         self.updating = False
         self.fault = None
+        self.safety_latched = False
+        self.release_sequence = None
+        self.status_subscription = node.create_subscription(
+            String, '/navigation/watchdog_status', self.on_status, 10)
 
         self.response_timeout = response_timeout
         self.pending = None
@@ -40,6 +47,34 @@ class WatchdogClient:
 
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.update_period = update_period
+
+    def on_status(self, msg):
+        try:
+            status = json.loads(msg.data)
+            if (not self.hold and self.release_sequence is not None
+                    and status.get('route_session') == self.session
+                    and type(status.get('route_sequence')) is int
+                    and status['route_sequence'] >= self.release_sequence
+                    and status.get('route_hold') is False
+                    and status.get('safety_latched') is True):
+                self.safety_latched = True
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+    def acknowledge_safety(self):
+        if not self.active or not self.hold:
+            raise RuntimeError('Safety acknowledgement requires active hold')
+        client = self.node.create_client(Trigger, '/cmd_vel_watchdog/acknowledge_safety')
+        try:
+            if not client.wait_for_service(timeout_sec=0.2):
+                raise RuntimeError('Watchdog safety acknowledgement service unavailable')
+            future = client.call_async(Trigger.Request())
+            rclpy.spin_until_future_complete(self.node, future, timeout_sec=0.5)
+            if not future.done() or future.result() is None or not future.result().success:
+                raise RuntimeError('Watchdog rejected or did not confirm safety acknowledgement')
+            self.assert_healthy()
+        finally:
+            self.node.destroy_client(client)
 
     def _send(self):
         if self.pending is not None:
@@ -153,6 +188,9 @@ class WatchdogClient:
             if hold is not None:
                 if type(hold) is not bool:
                     raise ValueError('hold must be boolean')
+                if hold != self.hold:
+                    self.safety_latched = False
+                    self.release_sequence = None if hold else self.sequence + 1
                 self.hold = hold
 
             self._send()

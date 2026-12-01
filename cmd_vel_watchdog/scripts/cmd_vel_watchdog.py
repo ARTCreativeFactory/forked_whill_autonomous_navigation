@@ -11,6 +11,8 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import SetParametersResult
+from std_srvs.srv import Trigger
+from navigation_safety.client import SafetyClient
 
 
 class CmdVelWatchdog(Node):
@@ -22,6 +24,7 @@ class CmdVelWatchdog(Node):
         self.declare_parameter('output_topic', '/whill/controller/cmd_vel')
         self.declare_parameter('command_timeout_sec', 0.4)
         self.declare_parameter('localization_timeout_sec', 1.5)
+        self.declare_parameter('safety_timeout_sec', 0.5)
         self.declare_parameter('publish_frequency', 20.0)
         self.declare_parameter('max_forward_speed', 0.25)
         self.declare_parameter('max_reverse_speed', 0.15)
@@ -97,12 +100,15 @@ class CmdVelWatchdog(Node):
             self.on_command,
             10,
         )
-        self.alignment_subscription = self.create_subscription(
-            DiagnosticArray,
-            '/alignment_status',
-            self.on_alignment_status,
-            10,
-        )
+        self.safety = None
+        self.alignment_subscription = None
+        if self.require_route_control:
+            self.safety = SafetyClient(self, float(self.get_parameter('safety_timeout_sec').value))
+            self.safety_ack_service = self.create_service(
+                Trigger, '/cmd_vel_watchdog/acknowledge_safety', self.on_safety_ack)
+        else:
+            self.alignment_subscription = self.create_subscription(
+                DiagnosticArray, '/alignment_status', self.on_alignment_status, 10)
 
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
 
@@ -196,14 +202,32 @@ class CmdVelWatchdog(Node):
             self.last_alignment_received = time.monotonic()
             break
     
+    def on_safety_ack(self, _request, response):
+        if (self.safety is None or not self.route_control_valid()
+                or not self.get_parameter('route_hold').value):
+            response.success = False
+            response.message = 'Active route hold required'
+            return response
+        try:
+            self.safety.acknowledge()
+        except RuntimeError as error:
+            response.success = False
+            response.message = str(error)
+            return response
+        self.last_command = self.last_received = None
+        response.success = True
+        response.message = 'Safety latch acknowledged; hold remains active'
+        return response
+
     def on_timer(self):
         now = time.monotonic()
     
-        localization_valid = (
-            self.alignment_healthy
-            and self.last_alignment_received is not None
-            and now - self.last_alignment_received <= self.localization_timeout
-        )
+        if self.safety is not None:
+            localization_valid = self.safety.healthy()
+        else:
+            localization_valid = (
+                self.alignment_healthy and self.last_alignment_received is not None
+                and now - self.last_alignment_received <= self.localization_timeout)
     
         command_valid = (
             self.last_command is not None
@@ -255,6 +279,9 @@ class CmdVelWatchdog(Node):
         try:
             data = {'schema_version': 1, 'route_hold': hold, 'route_speed_limit_mps': limit,
                     'route_valid': route_valid, 'localization_valid': localization_valid,
+                    'safety_latched': bool(self.safety and self.safety.latched),
+                    'route_session': self.get_parameter('route_session').value,
+                    'route_sequence': self.get_parameter('route_sequence').value,
                     'command_valid': command_valid, 'inhibited': hold or not route_valid or not localization_valid or not command_valid,
                     'forward_limit_mps': min(self.max_forward, limit), 'reverse_limit_mps': min(self.max_reverse, limit),
                     'output_linear_mps': command.linear.x, 'output_angular_rps': command.angular.z}
@@ -267,7 +294,7 @@ class CmdVelWatchdog(Node):
 
         fixed_params = {
             'input_topic', 'output_topic',
-            'command_timeout_sec', 'localization_timeout_sec',
+            'command_timeout_sec', 'localization_timeout_sec', 'safety_timeout_sec',
             'publish_frequency', 'max_forward_speed',
             'max_reverse_speed', 'max_angular_speed',
             'require_route_control', 'route_timeout_sec',
@@ -346,6 +373,19 @@ class CmdVelWatchdog(Node):
 
             if current_session:
                 self.retired_sessions.add(current_session)
+
+        # A new explicitly started mission is always held. Once armed, neither
+        # periodic updates nor ordinary hold transitions clear a safety latch.
+        if self.safety is not None and session != current_session:
+            self.safety.armed, self.safety.latched = False, False
+        if not hold and self.get_parameter('route_hold').value:
+            if self.safety is None or not self.safety.healthy():
+                return reject('Navigation safety is not healthy or is latched; keep hold')
+            if not self.safety.armed:
+                try:
+                    self.safety.acknowledge()
+                except RuntimeError as error:
+                    return reject(str(error))
 
         # Discard cached commands at session/hold transitions
         if (session != current_session

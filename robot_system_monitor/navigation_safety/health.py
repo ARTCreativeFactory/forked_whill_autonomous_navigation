@@ -61,12 +61,12 @@ class UrgHealthGate:
 
 class LocalizationHealthGate:
     def __init__(self, node, timeout=1.5):
-        self.timeout = timeout
-        self.last_received = None
+        self.node, self.timeout = node, timeout
+        self.last_received = self.last_stamp = None
         self.valid = False
         self.invalid_reason = 'alignment not received'
         self.subscription = node.create_subscription(
-            DiagnosticArray, '/alignment_status', self.callback, 10)
+            DiagnosticArray, '/alignment_status', self.callback, 1)
 
     def callback(self, msg):
         for status in msg.status:
@@ -84,6 +84,7 @@ class LocalizationHealthGate:
                 f'map_received={values.get("map_received", "missing")}, '
                 f'initialpose_received={values.get("initialpose_received", "missing")}')
             self.last_received = time.monotonic()
+            self.last_stamp = Time.from_msg(msg.header.stamp).nanoseconds
             return
 
     def failure_reasons(self):
@@ -93,6 +94,9 @@ class LocalizationHealthGate:
         age = time.monotonic() - self.last_received
         if age > self.timeout:
             reasons.append(f'localization: diagnostics stale (age={age:.3f}s, limit={self.timeout:.3f}s)')
+        source_age = (self.node.get_clock().now().nanoseconds - self.last_stamp)*1e-9
+        if self.last_stamp <= 0 or not 0 <= source_age <= self.timeout:
+            reasons.append(f'localization: source timestamp stale ({source_age:.3f}s)')
         if not self.valid:
             reasons.append(f'localization: {self.invalid_reason}')
         return reasons
@@ -104,14 +108,14 @@ class LocalizationHealthGate:
 class StampedInputGate:
     """Check reception, source time, monotonicity and message content."""
 
-    def __init__(self, node, message_type, topic, validator, timeout=0.2):
+    def __init__(self, node, message_type, topic, validator, timeout=0.2, *, qos=qos_profile_sensor_data):
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError('Input timeout must be finite and positive')
         self.node, self.topic, self.validator, self.timeout = node, topic, validator, timeout
         self.last_received = self.last_stamp = None
         self.invalid_reason = 'not received'
         self.subscription = node.create_subscription(
-            message_type, topic, self.callback, qos_profile_sensor_data)
+            message_type, topic, self.callback, qos)
 
     def callback(self, msg):
         now = time.monotonic()
