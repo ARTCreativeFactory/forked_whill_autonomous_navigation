@@ -33,10 +33,12 @@ def generate_launch_description():
 
                 # Local prior map
                 'enable_local_map_crop': True,
-                'local_map_radius': 40.0,
+                'local_map_radius': 20.0,
                 'local_map_update_distance': 5.0,
                 'local_map_min_points': 100,
-                'scan_max_range': 30.0,
+                'scan_max_range': 10.0,
+
+                'enable_debug': False,
 
                 'enable_timer_publishing': True,
                 'pose_publish_frequency': 20.0,
