@@ -1,8 +1,8 @@
 from pathlib import Path
 import sys
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from topic_metrics import TopicMetrics, Spec, applies, classify, observe
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from robot_system_monitor.topic_metrics import TopicMetrics, Spec, applies, classify, observe
 from types import SimpleNamespace as NS
 
 

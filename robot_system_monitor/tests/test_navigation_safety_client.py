@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from navigation_safety.client import SafetyClient, STATUS
+from robot_system_monitor.safety_client import SafetyClient, STATUS
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 
 
@@ -24,7 +24,7 @@ class FakeNode:
 class SafetyClientTests(unittest.TestCase):
     def setUp(self):
         self.node = FakeNode()
-        self.clock = patch('navigation_safety.client.time.monotonic', return_value=100.0).start()
+        self.clock = patch('robot_system_monitor.safety_client.time.monotonic', return_value=100.0).start()
         self.addCleanup(patch.stopall)
         self.client = SafetyClient(self.node, mode='ekf', require_ekf_3d=True)
 

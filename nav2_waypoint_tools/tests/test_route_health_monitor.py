@@ -10,7 +10,7 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'robot_system_monitor'))
-from navigation_safety.health import (
+from robot_system_monitor.health import (
     LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
     UrgHealthGate, require_healthy,
 )
@@ -53,7 +53,7 @@ def odometry(sec=10, nanosec=0):
 
 class HealthMonitorTests(unittest.TestCase):
     def setUp(self):
-        self.clock = patch('navigation_safety.health.time.monotonic', return_value=100.0).start()
+        self.clock = patch('robot_system_monitor.health.time.monotonic', return_value=100.0).start()
         self.addCleanup(patch.stopall)
         self.node = FakeNode()
         self.urg = UrgHealthGate(self.node)

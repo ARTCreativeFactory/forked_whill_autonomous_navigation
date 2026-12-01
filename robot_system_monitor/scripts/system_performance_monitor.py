@@ -15,7 +15,7 @@ from nav_msgs.msg import Odometry
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from std_msgs.msg import String
-from topic_monitor import TopicMonitor
+from robot_system_monitor.topic_monitor import TopicMonitor
 
 
 PROCESS_PATTERNS = {

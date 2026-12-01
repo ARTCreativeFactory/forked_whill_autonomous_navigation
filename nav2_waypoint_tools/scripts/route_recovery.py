@@ -114,7 +114,7 @@ class RouteRecovery:
         return []
 
     def check_hold(self, gate, motion, watchdog):
-        from navigation_safety.health import require_healthy
+        from robot_system_monitor.health import require_healthy
         require_healthy(gate, 'Saved route recovery health check failed')
         if not watchdog.hold or not motion.stopped():
             raise RuntimeError('Recovery requires confirmed stop and watchdog hold')

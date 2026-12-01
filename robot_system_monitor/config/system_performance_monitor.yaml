@@ -19,7 +19,7 @@ system_performance_monitor:
       - '/urg_right/scan|LaserScan|URG|all|10|0.8|250|always|shared'
       - '/whill/states/model_cr2|ModelCr2State|WHILL|all|20|0.6|0|always|shared'
       - '/odom_nav|Odometry|Localization|all|0|0.5|250|always|direct'
-      - '/alignment_status|DiagnosticArray|Localization|all|0|2|0|always|shared'
+      - '/alignment_status|DiagnosticArray|Localization|all|0|2|300|always|shared'
       - '/Odometry|Odometry|Localization|slam|0|0.8|250|always|direct'
       - '/cloud_registered|PointCloud2|Localization|slam|0|0.8|250|always|heavy'
       - '/wheel_odom|Odometry|Localization|ekf|0|0.5|250|always|direct'

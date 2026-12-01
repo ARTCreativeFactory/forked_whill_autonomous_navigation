@@ -1,0 +1,5 @@
+navigation_safety_controller:
+  ros__parameters:
+    # Hard stop threshold, unchanged from the previous implementation.
+    # A larger value requires validation of the localization error budget.
+    localization_stop_timeout_sec: 1.5

@@ -12,7 +12,7 @@ from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import SetParametersResult
 from std_srvs.srv import Trigger
-from navigation_safety.client import SafetyClient
+from robot_system_monitor.safety_client import SafetyClient
 
 
 class CmdVelWatchdog(Node):

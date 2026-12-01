@@ -3,7 +3,7 @@ project(robot_system_monitor)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
-ament_python_install_package(navigation_safety)
+ament_python_install_package(${PROJECT_NAME})
 
 install(DIRECTORY
   launch
@@ -14,14 +14,8 @@ install(DIRECTORY
 install(PROGRAMS
   scripts/system_status_announcer.py
   scripts/system_performance_monitor.py
-  scripts/navigation_safety_monitor.py
-  DESTINATION lib/${PROJECT_NAME}
-)
-
-install(FILES
-  scripts/topic_metrics.py
-  scripts/topic_monitor.py
-  scripts/topic_defaults.py
+  scripts/system_health_monitor.py
+  scripts/navigation_safety_controller.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

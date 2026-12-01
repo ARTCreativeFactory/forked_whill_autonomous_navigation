@@ -29,8 +29,8 @@ from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
 from route_recovery import RouteRecovery, may_skip, join_paths, planar_transform
 from route_watchdog_client import WatchdogClient
-from navigation_safety.health import RobotMotionMonitor, UrgHealthGate, require_healthy
-from navigation_safety.client import SafetyClient
+from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
+from robot_system_monitor.safety_client import SafetyClient
 from route_recovery import remaining_path
 
 from nav2_msgs.msg import SpeedLimit

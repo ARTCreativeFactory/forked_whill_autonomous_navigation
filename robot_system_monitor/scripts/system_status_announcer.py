@@ -25,7 +25,7 @@ from std_msgs.msg import String
 from whill_msgs.msg import ModelCr2State
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from ament_index_python.packages import get_package_share_directory
-from topic_metrics import SHARED, TopicMetrics, observe
+from robot_system_monitor.topic_metrics import SHARED, TopicMetrics, observe
 
 
 NAV2_LIFECYCLE_NODES = (

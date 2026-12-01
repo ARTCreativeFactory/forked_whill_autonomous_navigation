@@ -13,9 +13,10 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import Costmap
 from sensor_msgs.msg import PointCloud2
 
-from navigation_safety.health import (LocalizationHealthGate, UrgHealthGate,
+from robot_system_monitor.health import (LocalizationHealthGate, UrgHealthGate,
     RobotMotionMonitor, StampedInputGate, localization_input_gates)
-from navigation_safety.client import TOPIC, STATUS, safety_qos
+from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
+from robot_system_monitor.safety_policy import SafetyPolicy
 
 
 class CostmapHealthGate:
@@ -44,13 +45,12 @@ class CostmapHealthGate:
         return []
 
 
-class NavigationSafetyMonitor(Node):
+class NavigationSafetyController(Node):
     def __init__(self):
-        super().__init__('navigation_safety_monitor')
+        super().__init__('navigation_safety_controller')
         self.mode = self.declare_parameter('localization_mode', 'slam').value
         self.ekf_3d = self.declare_parameter('ekf_3d', self.mode == 'ekf').value
-        self.epoch, self.generation, self.sequence = uuid.uuid4().hex, 0, 0
-        self.was_healthy = True
+        self.epoch, self.sequence = uuid.uuid4().hex, 0
         self.last_reasons = None
         sensor_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                                 reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -59,19 +59,21 @@ class NavigationSafetyMonitor(Node):
             timeout=0.8, qos=sensor_qos) for topic, frame in (
                 ('/ouster/obstacles', 'os_lidar'), ('/urg_front/obstacles', 'laser_front'),
                 ('/urg_left/obstacles', 'base_footprint'), ('/urg_right/obstacles', 'base_footprint')))
-        self.gates = (LocalizationHealthGate(self), UrgHealthGate(self), RobotMotionMonitor(self),
+        localization_timeout = float(self.declare_parameter('localization_stop_timeout_sec', 1.5).value)
+        if not math.isfinite(localization_timeout) or localization_timeout <= 0:
+            raise ValueError('Invalid localization stop timeout')
+        self.policy = SafetyPolicy((LocalizationHealthGate(self, timeout=localization_timeout),
+                      UrgHealthGate(self), RobotMotionMonitor(self),
                       *localization_input_gates(self, self.mode, require_filtered_imu=self.ekf_3d),
-                      *obstacles, CostmapHealthGate(self))
+                      *obstacles, CostmapHealthGate(self)))
         self.publisher = self.create_publisher(DiagnosticArray, TOPIC, safety_qos())
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.timer = self.create_timer(0.05, self.publish_health, clock=self.clock)
 
     def publish_health(self):
-        reasons = [reason for gate in self.gates for reason in gate.failure_reasons()]
-        healthy = not reasons
-        if self.was_healthy and not healthy:
-            self.generation += 1
-        self.was_healthy = healthy
+        decision = self.policy.evaluate()
+        reasons = decision.reasons
+        healthy = decision.permitted
         self.sequence += 1
         if reasons != self.last_reasons:
             if healthy:
@@ -83,7 +85,7 @@ class NavigationSafetyMonitor(Node):
             level=DiagnosticStatus.OK if healthy else DiagnosticStatus.ERROR,
             message='ok' if healthy else '; '.join(reasons),
             values=[KeyValue(key=k, value=str(v)) for k, v in {
-                'epoch': self.epoch, 'fault_generation': self.generation, 'sequence': self.sequence,
+                'epoch': self.epoch, 'fault_generation': decision.fault_generation, 'sequence': self.sequence,
                 'localization_mode': self.mode, 'ekf_3d': str(self.ekf_3d).lower()}.items()])
         msg = DiagnosticArray(status=[status])
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -94,7 +96,7 @@ def main():
     rclpy.init()
     node = None
     try:
-        node = NavigationSafetyMonitor()
+        node = NavigationSafetyController()
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass

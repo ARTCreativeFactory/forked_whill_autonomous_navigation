@@ -13,12 +13,12 @@ from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 from whill_msgs.msg import ModelCr2State
 
-from topic_metrics import Spec, TopicMetrics, applies, classify, numeric, observe, METRICS, TERMINAL
+from .topic_metrics import Spec, TopicMetrics, applies, classify, numeric, observe, METRICS, TERMINAL
 
 TYPES = {cls.__name__: cls for cls in (DiagnosticArray, Twist, Odometry, OccupancyGrid,
          Path, SpeedLimit, Imu, LaserScan, PointCloud2, String, ModelCr2State)}
 # Default spec list is generated alongside the YAML by apply_update.py.
-from topic_defaults import DEFAULT_SPECS
+from .topic_defaults import DEFAULT_SPECS
 
 
 class TopicMonitor:

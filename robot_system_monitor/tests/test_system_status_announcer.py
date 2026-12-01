@@ -10,6 +10,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import PointCloud2
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from system_status_announcer import SystemStatusAnnouncer
 

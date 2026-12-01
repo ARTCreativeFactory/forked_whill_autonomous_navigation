@@ -157,12 +157,23 @@ def generate_launch_description():
     # =========================================================
     # 速度監視
     # =========================================================
-    navigation_safety_monitor = Node(
+    system_health_monitor = Node(
         package='robot_system_monitor',
-        executable='navigation_safety_monitor.py',
-        name='navigation_safety_monitor',
+        executable='system_health_monitor.py',
+        name='system_health_monitor',
         output='screen',
-        parameters=[{
+        parameters=[LaunchConfiguration('system_health_params_file'), {
+            'localization_mode': LaunchConfiguration('localization_mode'),
+            'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+        }],
+    )
+
+    navigation_safety_controller = Node(
+        package='robot_system_monitor',
+        executable='navigation_safety_controller.py',
+        name='navigation_safety_controller',
+        output='screen',
+        parameters=[LaunchConfiguration('navigation_safety_params_file'), {
             'localization_mode': LaunchConfiguration('localization_mode'),
             'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
         }],
@@ -285,6 +296,21 @@ def generate_launch_description():
         ),
 
         DeclareLaunchArgument(
+            'system_health_params_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('robot_system_monitor'), 'config', 'system_health_params.yaml',
+            ]),
+            description='Observation-only health monitor parameters',
+        ),
+        DeclareLaunchArgument(
+            'navigation_safety_params_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('robot_system_monitor'), 'config', 'navigation_safety_params.yaml',
+            ]),
+            description='Navigation safety controller parameters',
+        ),
+
+        DeclareLaunchArgument(
             'cmd_vel_watchdog_params_file',
             default_value=PathJoinSubstitution([
                 FindPackageShare('cmd_vel_watchdog'),
@@ -353,7 +379,8 @@ def generate_launch_description():
             ouster_obstacle_filter,
             urg_front_obstacle_filter,
             urg_side_obstacle_filter,
-            navigation_safety_monitor,
+            system_health_monitor,
+            navigation_safety_controller,
             cmd_vel_watchdog,
             system_performance_monitor,
             nav2,
