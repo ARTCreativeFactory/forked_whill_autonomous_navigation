@@ -2,7 +2,7 @@
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 
@@ -28,13 +28,18 @@ class OusterObstacleFilter(Node):
         ):
             raise ValueError('Invalid Ouster filter parameters')
 
+        sensor_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT
+        )
+
         self.marking_pub = self.create_publisher(
-            PointCloud2, '/ouster/obstacles', qos_profile_sensor_data)
+            PointCloud2, '/ouster/obstacles', sensor_qos)
         self.clearing_pub = self.create_publisher(
-            PointCloud2, '/ouster/clearing', qos_profile_sensor_data)
+            PointCloud2, '/ouster/clearing', sensor_qos)
         self.subscription = self.create_subscription(
-            PointCloud2, '/ouster/points', self.process_cloud,
-            qos_profile_sensor_data)
+            PointCloud2, '/ouster/points', self.process_cloud, sensor_qos)
 
     def process_cloud(self, msg):
         if msg.header.frame_id != 'os_lidar':

@@ -6,7 +6,7 @@ import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
@@ -47,14 +47,25 @@ class UrgObstacleFilter(Node):
         self.scan_subscriptions = []
         self.last_valid = {side: None for side in ('left', 'right')}
         self.last_message = {side: 'waiting for scan' for side in ('left', 'right')}
-        self.diagnostic_pub = self.create_publisher(DiagnosticArray, '/urg_obstacle_filter/status', 10)
+
+        sensor_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT
+        )
+
+        self.diagnostic_pub = self.create_publisher(
+            DiagnosticArray, '/urg_obstacle_filter/status', 10)
+
         for side in ('left', 'right'):
             self.obstacle_pubs[side] = self.create_publisher(
-                PointCloud2, f'/urg_{side}/obstacles', qos_profile_sensor_data)
+                PointCloud2, f'/urg_{side}/obstacles', sensor_qos)
             self.clearing_pubs[side] = self.create_publisher(
-                PointCloud2, f'/urg_{side}/clearing', qos_profile_sensor_data)
+                PointCloud2, f'/urg_{side}/clearing', sensor_qos)
             self.scan_subscriptions.append(self.create_subscription(
-                LaserScan, f'/urg_{side}/scan', lambda msg, s=side: self.process_scan(s, msg), qos_profile_sensor_data))
+                LaserScan, f'/urg_{side}/scan',
+                lambda msg, s=side: self.process_scan(s, msg), sensor_qos))
+
         self.timer = self.create_timer(0.25, self.publish_diagnostics)
 
     def publish_cloud(self, publisher, stamp, points):

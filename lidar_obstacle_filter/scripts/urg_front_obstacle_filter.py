@@ -3,7 +3,7 @@
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
 
@@ -38,13 +38,18 @@ class UrgFrontObstacleFilter(Node):
         if not (0 < self.min_range < self.marking_max_range <= self.clearing_max_range):
             raise ValueError('Invalid front URG range parameters')
 
+        sensor_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT
+        )
+
         self.marking_pub = self.create_publisher(
-            PointCloud2, '/urg_front/obstacles', qos_profile_sensor_data)
+            PointCloud2, '/urg_front/obstacles', sensor_qos)
         self.clearing_pub = self.create_publisher(
-            PointCloud2, '/urg_front/clearing', qos_profile_sensor_data)
+            PointCloud2, '/urg_front/clearing', sensor_qos)
         self.subscription = self.create_subscription(
-            LaserScan, '/urg_front/scan', self.process_scan,
-            qos_profile_sensor_data)
+            LaserScan, '/urg_front/scan', self.process_scan, sensor_qos)
 
     def process_scan(self, scan):
         # Reject malformed scans rather than interpreting them as free space.
