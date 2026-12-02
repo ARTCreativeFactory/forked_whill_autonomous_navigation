@@ -11,15 +11,15 @@ from whill_web_monitor.state import MonitorState
 
 def points():
     return [{'id': 'wp001', 'x': 0., 'y': 1., 'skippable': False,
-             'wait_time_sec': 5., 'speed_limit_mps': .15},
+             'wait_for_input': True, 'speed_limit_mps': .15},
             {'id': 'wp002', 'x': 2., 'y': 3., 'skippable': False}]
 
 
 def status(rows, seq=1, phase='waiting', mission_id='a'):
-    return {'schema_version': 1, 'mission_id': mission_id, 'sequence': seq,
+    return {'schema_version': 2, 'mission_id': mission_id, 'sequence': seq,
             'route_hash': route_fingerprint(rows), 'phase': phase, 'total': len(rows),
             'reached': 1, 'skipped': 0, 'current': 'wp001', 'next': 'wp002',
-            'wait_time_sec': 5., 'wait_remaining_sec': 3., 'speed_limit_mps': .25}
+            'wait_for_input': True, 'speed_limit_mps': .25}
 
 
 class RouteStatusTests(unittest.TestCase):

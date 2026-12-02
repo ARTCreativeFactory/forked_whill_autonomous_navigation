@@ -153,13 +153,13 @@ def load_route(route_yaml, map_yaml):
             wait = record.get('wait_for_input', False)
         def valid_number(value):
             return type(value) in (int, float) and math.isfinite(value)
-        if type(skippable) is not bool or type(orientation_required) is not bool:
+        if any(type(v) is not bool for v in (skippable, orientation_required, wait)):
             raise ValueError(f'{name}: invalid boolean property')
         if (yaw is not None and not valid_number(yaw)) or (orientation_required and yaw is None):
             raise ValueError(f'{name}: invalid yaw')
         if speed is not None and (not valid_number(speed) or speed <= 0):
             raise ValueError(f'{name}: invalid speed')
-        if skippable and (wait > 0 or speed is not None):
+        if skippable and (wait or speed is not None):
             raise ValueError(f'{name}: control point cannot be skipped')
         if not isinstance(description, str):
             raise ValueError(f'{name}: invalid description')

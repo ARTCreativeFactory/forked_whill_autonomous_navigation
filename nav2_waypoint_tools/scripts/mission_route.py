@@ -1,7 +1,8 @@
-"""Ordered mission sections and bounded arc-length progress (no ROS dependency)."""
 from dataclasses import dataclass
 from bisect import bisect_left, bisect_right
 import math
+
+from reference_path import reference_segment
 
 
 def distance(a, b):
@@ -46,6 +47,32 @@ def sections(waypoints, segments):
             result.append(Section(points, marks))
             points, marks = [points[-1]], []
     return result
+
+
+def rebuild_section(current, waypoints, terminal_yaw, resolution=0.10):
+    """Rebuild a reference section from the actual robot pose."""
+    if not waypoints:
+        raise ValueError('No remaining waypoints')
+    segments = {}
+    start = current
+    for i, w in enumerate(waypoints):
+        if i + 1 < len(waypoints):
+            following = waypoints[i + 1]
+            dx, dy = following.x - w.x, following.y - w.y
+            yaw = math.atan2(dy, dx) if math.hypot(dx, dy) > 1e-9 else start[2]
+        else:
+            yaw = terminal_yaw
+        if w.orientation_required:
+            yaw = w.yaw
+        target = (w.x, w.y, yaw)
+        segments[w.id] = reference_segment(
+            start, target, resolution,
+        )
+        start = target
+    rebuilt = sections(waypoints, segments)
+    if len(rebuilt) != 1:
+        raise RuntimeError('Unexpected stop boundary in rebuilt section')
+    return rebuilt[0]
 
 
 class MissedPoint(RuntimeError):

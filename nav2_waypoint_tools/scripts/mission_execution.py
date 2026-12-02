@@ -1,8 +1,9 @@
 import math
 import time
 
-from mission_route import Progress, MissedPoint, sections, protected, effective_limit, distance
+from mission_route import Progress, MissedPoint, sections, effective_limit, distance, rebuild_section
 from reference_path import reference_segment, make_path, verify_static_path, send_path
+from route_recovery import may_skip
 from waypoint_route_core import route_heading
 from route_timing import timing
 from robot_system_monitor.health import require_healthy
@@ -106,25 +107,72 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     break
             events.set_phase('navigating',pending()[0].id)
 
-        def skip_missed(w):
-            # Only positively observed persistent lethal occupancy permits a runtime skip.
-            if protected(w) or not args.enable_route_recovery or consecutive_skips >= args.max_consecutive_skips:
-                raise MissedPoint(w)
-            target = (w.x,w.y,section.points[section.marks[progress.cursor][1]][2])
-            if not guard.target_blocked(target,gate,motion,manager):
-                raise MissedPoint(w)
-            guard.wait(args.recovery_wait,gate,motion,manager)
-            if not guard.target_blocked(target,gate,motion,manager):
-                raise MissedPoint(w)
-            record(w,'skipped','persistent_goal_obstacle')
-            progress.advance(w)
+        def try_skip(w):
+            nonlocal section, progress, retries
+            if not args.enable_route_recovery:
+                return False
+            if not may_skip(
+                    w, consecutive_skips,
+                    args.max_consecutive_skips, blocked=True):
+                return False
+            # Only the next unvisited intermediate waypoint may be skipped.
+            remaining = pending()
+            if len(remaining) <= 1 or remaining[0].id != w.id:
+                return False
+            guard.check_hold(gate, motion, manager)
+            index = section.marks[progress.cursor][1]
+            target = (w.x, w.y, section.points[index][2])
+            if not guard.target_blocked(target, gate, motion, manager):
+                return False
+            guard.wait(args.recovery_wait, gate, motion, manager)
+            if not guard.target_blocked(target, gate, motion, manager):
+                return False
+            current = h.check_current_pose(
+                guard, gate, motion, manager,
+            )
+            candidate = rebuild_section(
+                current,
+                remaining[1:],
+                section.points[-1][2],
+                args.path_resolution,
+            )
+            last_spin = time.monotonic()
+            def tick():
+                nonlocal last_spin
+                if time.monotonic() - last_spin >= 0.05:
+                    guard.spin(gate, motion, manager)
+                    last_spin = time.monotonic()
+            verify_static_path(
+                {terminal.id: candidate.points},
+                guard.static_grid,
+                guard.footprint,
+                0.0,
+                on_sample=tick,
+            )
+            guard.check_hold(gate, motion, manager)
+            # Commit the skip only after validating the replacement path.
+            record(w, 'skipped', 'persistent_goal_obstacle')
+            section = candidate
+            progress = Progress(
+                section, args.control_point_tolerance,
+            )
+            retries = 0
+            set_limit(effective_limit(nominal, pending()))
+            segment_pub.publish(make_path(nav, section.points))
+            print(
+                f'{w.id}: skipped; reference rebuilt '
+                f'with {len(pending())} remaining waypoints',
+                flush=True,
+            )
+            return True
 
         while True:
             current = h.check_current_pose(guard,gate,motion,manager)
             try:
                 observe()
             except MissedPoint as error:
-                skip_missed(error.waypoint)
+                if not try_skip(error.waypoint):
+                    raise
                 continue
             reference = progress.suffix()
             endpoint = distance(current,section.points[-1]) <= goal_tol
@@ -155,30 +203,65 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     if not h.cancel_and_confirm(nav):
                         raise RuntimeError('Missed waypoint: cancellation not confirmed') from error
                     h.wait_stopped(nav,gate,motion)
-                    skip_missed(error.waypoint)
+                    if not try_skip(error.waypoint):
+                        raise
                     continue
                 h.wait_stopped(nav,gate,motion)
                 if outcome == 'failed' and nav.getResult() != h.TaskResult.FAILED:
                     raise RuntimeError(f'{terminal.id}: unexpected terminal action status')
             if outcome != 'succeeded':
-                if not args.enable_route_recovery or retries >= args.recovery_attempts:
-                    raise RuntimeError(f'{terminal.id}: section {outcome}; stopped')
+                if not args.enable_route_recovery:
+                    raise RuntimeError(
+                        f'{terminal.id}: section {outcome}; stopped'
+                    )
+                try:
+                    observe()
+                except MissedPoint as error:
+                    if not try_skip(error.waypoint):
+                        raise
+                    continue
+                # Also handle a failure before passing the next waypoint.
+                if try_skip(pending()[0]):
+                    continue
+                if retries >= args.recovery_attempts:
+                    raise RuntimeError(
+                        f'{terminal.id}: recovery attempts exhausted'
+                    )
                 retries += 1
-                events.send('retrying',terminal.id,'mppi_reference_retry')
-                guard.wait(args.recovery_wait,gate,motion,manager)
+                events.send(
+                    'retrying',
+                    pending()[0].id,
+                    'reference_retry',
+                )
+                guard.wait(
+                    args.recovery_wait, gate, motion, manager,
+                )
                 continue
-            # Terminal action success does not imply that intermediate points were visited.
+                        # Confirm that intermediate waypoints were actually visited.
+            rebuilt = False
             while len(pending()) > 1:
                 w = pending()[0]
                 try:
                     observe()
                 except MissedPoint as error:
-                    skip_missed(error.waypoint)
-                    continue
+                    if not try_skip(error.waypoint):
+                        raise
+                    rebuilt = True
+                    break
                 if pending()[0].id == w.id:
-                    skip_missed(w)
-            current = h.check_current_pose(guard,gate,motion,manager)
-            h.verify_control_point(nav,tf_buffer,terminal,args.control_point_tolerance)
+                    if not try_skip(w):
+                        raise MissedPoint(w)
+                    rebuilt = True
+                    break
+            if rebuilt:
+                continue
+            current = h.check_current_pose(
+                guard, gate, motion, manager,
+            )
+            h.verify_control_point(
+                nav, tf_buffer, terminal,
+                args.control_point_tolerance,
+            )
             if terminal.orientation_required:
                 events.set_phase('aligning',terminal.id)
                 if not h.ensure_heading(nav,tf_buffer,gate,terminal.yaw,math.radians(args.yaw_tolerance_deg),

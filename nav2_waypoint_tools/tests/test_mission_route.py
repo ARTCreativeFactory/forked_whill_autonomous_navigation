@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from mission_route import sections,Progress,MissedPoint,effective_limit,append_path
+from mission_route import sections, Progress, MissedPoint, effective_limit, append_path, rebuild_section
 
 
 def wp(name,x,y=0,wait=0,yaw=False,speed=None,optional=True):
@@ -65,5 +65,55 @@ class MissionTest(unittest.TestCase):
         with self.assertRaises(ValueError): append_path([(0,0,0)],[(1,0,0)])
         p=Progress(sections([wp('a',0)],{'a':[(0,0,0)]})[0],.1)
         p.update((0,0,0)); self.assertEqual(len(p.suffix()),1)
+
+    def test_rebuild_after_skip(self):
+        remaining = [
+            wp('c', 2.0, 0.0),
+            wp('d', 3.0, 0.0, optional=False),
+        ]
+        current = (0.5, 0.5, 0.0)
+        section = rebuild_section(
+            current, remaining, 0.0, 0.10,
+        )
+        self.assertEqual(section.points[0], current)
+        self.assertEqual(section.points[-1], (3.0, 0.0, 0.0))
+        self.assertEqual(
+            [w.id for w, _ in section.marks],
+            ['c', 'd'],
+        )
+        for w, index in section.marks:
+            self.assertEqual(
+                section.points[index][:2],
+                (w.x, w.y),
+            )
+
+    def test_rebuild_preserves_required_point(self):
+        remaining = [
+            wp('required', 1.0, optional=False),
+            wp('final', 2.0, optional=False),
+        ]
+        section = rebuild_section(
+            (0.0, 0.0, 0.0), remaining, 0.0,
+        )
+        self.assertEqual(
+            [w.id for w, _ in section.marks],
+            ['required', 'final'],
+        )
+
+    def test_rebuild_preserves_terminal_wait(self):
+        remaining = [
+            wp('normal', 1.0),
+            wp('wait', 2.0, wait=True, optional=False),
+        ]
+        section = rebuild_section(
+            (0.0, 0.0, 0.0), remaining, 0.0,
+        )
+        self.assertTrue(section.marks[-1][0].wait_for_input)
+
+    def test_rebuild_empty_rejected(self):
+        with self.assertRaises(ValueError):
+            rebuild_section(
+                (0.0, 0.0, 0.0), [], 0.0,
+            )
 
 if __name__ == '__main__': unittest.main()

@@ -47,12 +47,15 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --route "/path/to/waypoints.yaml" \
   --map-yaml "/path/to/map.yaml" \
   --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
-  --global-route-dir "/path/to/global_route_directory" \
   --execute \
-  --route-control \
+  --enable-route-recovery \
   --localization-mode slam \
   --initial-speed-limit 0.25 \
-  --control-point-tolerance 0.25
+  --control-point-tolerance 0.25 \
+  --path-resolution 0.10 \
+  --recovery-attempts 2 \
+  --max-consecutive-skips 3 \
+  --max-goal-time 600.0
 ```
 
 EKFベース
@@ -61,15 +64,16 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --route "/path/to/waypoints.yaml" \
   --map-yaml "/path/to/map.yaml" \
   --nav2-params "$(ros2 pkg prefix --share whill_nav2_bringup)/config/nav2_params.yaml" \
-  --global-route-dir "/path/to/global_route_directory" \
   --execute \
-  --route-control \
+  --enable-route-recovery \
   --localization-mode ekf \
   --ekf-3d \
   --initial-speed-limit 0.15 \
   --control-point-tolerance 0.25 \
-  --enable-route-recovery \
-  --results-file "$HOME/path/to/execution_results/$(date +%Y%m%d_%H%M%S).yaml"
+  --path-resolution 0.10 \
+  --recovery-attempts 2 \
+  --max-consecutive-skips 3 \
+  --max-goal-time 600.0
 ```
 
 ---

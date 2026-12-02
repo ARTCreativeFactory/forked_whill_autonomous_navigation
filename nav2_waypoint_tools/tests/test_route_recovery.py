@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from route_recovery import join_paths, may_skip, observed_goal_blocked, planar_transform, remaining_path
+from route_recovery import may_skip, observed_goal_blocked, planar_transform
 
 
 class RouteRecoveryTest(unittest.TestCase):

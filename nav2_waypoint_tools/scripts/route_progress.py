@@ -14,7 +14,6 @@ def route_fingerprint(waypoints):
             'skippable': row.get('skippable', True),
             'yaw': None if row.get('yaw') is None else float(row['yaw']),
             'orientation_required': row.get('orientation_required', False),
-            'wait_for_input': row.get('wait_for_input', False),
             'wait_for_input': row.get('wait_for_input', row.get('wait_time_sec', 0.0) > 0.0),
             'speed_limit_mps': None if row.get('speed_limit_mps') is None else float(row['speed_limit_mps']),
             'description': row.get('description', ''),

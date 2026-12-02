@@ -20,7 +20,6 @@ import time
 import rclpy
 from rclpy.utilities import remove_ros_args
 from route_timing import declare_route_timing, timing
-from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from std_msgs.msg import String
 from rclpy.duration import Duration
@@ -35,7 +34,7 @@ from waypoint_route_core import load_route, filter_unsafe_route
 from reference_path import verify_live_configuration
 from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
-from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
+from robot_system_monitor.health import RobotMotionMonitor, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
 from mission_execution import execute_mission
 from mission_route import protected
@@ -119,20 +118,6 @@ class RouteSpeedPublisher:
         msg.speed_limit = self.limit
 
         self.publisher.publish(msg)
-
-def yaw_quaternion(yaw):
-    return math.sin(yaw / 2), math.cos(yaw / 2)
-
-
-def make_pose(nav, w, yaw):
-    pose = PoseStamped()
-    pose.header.frame_id = 'map'
-    pose.header.stamp = nav.get_clock().now().to_msg()
-    pose.pose.position.x = w.x
-    pose.pose.position.y = w.y
-    pose.pose.orientation.z, pose.pose.orientation.w = yaw_quaternion(yaw)
-    return pose
-
 
 def wait_for_gate(nav, gate, max_wait=None):
     if max_wait is None:
@@ -474,12 +459,10 @@ def parse_args():
     parser.add_argument('--max-consecutive-skips', type=int, default=3)
     parser.add_argument('--recovery-max-offset', type=float, default=0.50, help='Maximum live pose offset from saved reference [m]')
     parser.add_argument('--execute', action='store_true', help='Actually send navigation or FollowPath and Spin goals')
-    parser.add_argument('--route-control', action='store_true', help='Enable attributed route control with watchdog')
     parser.add_argument('--initial-speed-limit', type=float, default=0.25, help='Initial route speed limit [m/s]')
     parser.add_argument('--control-point-tolerance', type=float, default=0.25, help='Position tolerance for attributed waypoints [m]')
     parser.add_argument('--max-goal-time', type=float, default=120.0, help='Per FollowPath section timeout [s]')
     parser.add_argument('--safety-resume-timeout', type=float, default=120.0, help='Explicit resume wait after a safety pause [s]')
-    parser.add_argument('--max-retries', type=int, default=1, help='Deprecated compatibility option; use --recovery-attempts')
     parser.add_argument('--yaw-tolerance-deg', type=float, default=15.0, help='Required terminal yaw tolerance [deg]')
     parser.add_argument('--results-file', type=Path, help='Execution result log YAML')
     parser.add_argument('--localization-mode', choices=['slam', 'ekf'], default='slam', help='Localization method used by bringup')
@@ -489,22 +472,18 @@ def parse_args():
         parser.error('Invalid path resolution')
     if not math.isfinite(args.safety_resume_timeout) or not 1 <= args.safety_resume_timeout <= 600:
         parser.error('Invalid safety resume timeout')
-    if args.max_goal_time <= 0 or not math.isfinite(args.max_goal_time) or args.max_retries < 0 or args.max_retries > 5:
-        parser.error('Invalid goal timeout or retry count')
+    if args.max_goal_time <= 0 or not math.isfinite(args.max_goal_time):
+        parser.error('Invalid goal timeout')
     if args.clearance < 0 or not math.isfinite(args.clearance):
         parser.error('Invalid clearance')
     if not 0.0 < args.yaw_tolerance_deg <= 180:
         parser.error('Invalid yaw tolerance')
-    if args.enable_route_recovery and (not args.execute or not args.route_control):
-        parser.error('Recovery requires execution with --route-control')
-    if args.execute and not args.route_control:
-        parser.error('Continuous mission execution requires --route-control')
+    if args.enable_route_recovery and not args.execute:
+        parser.error('Recovery requires execution with --execute')
     if (not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60
             or not 1 <= args.recovery_attempts <= 5 or not 0 <= args.max_consecutive_skips <= 10
             or not math.isfinite(args.recovery_max_offset) or not 0 < args.recovery_max_offset <= 0.50):
         parser.error('Invalid recovery bounds')
-    if args.route_control and not args.execute:
-        parser.error('--route-control requires --execute')
     if (not math.isfinite(args.initial_speed_limit)
             or args.initial_speed_limit <= 0.0):
         parser.error('Invalid initial speed limit')
@@ -513,8 +492,6 @@ def parse_args():
         parser.error('Invalid control point tolerance')
     if args.ekf_3d and args.localization_mode != 'ekf':
         parser.error('--ekf-3d requires --localization-mode ekf')
-    if args.execute and args.localization_mode == 'ekf' and not args.route_control:
-        parser.error('EKF navigation requires --route-control')
     return args
 
 
@@ -546,28 +523,19 @@ def main():
     if not args.execute:
         print('WAYPOINT CHECK ONLY. Add --execute to move the robot.')
         return 0
-    if args.execute:
-        controller_params = check_position_goal_checker(params_file)
-        if args.route_control:
-            checker = controller_params['goal_checker_plugins'][0]
-            xy_tolerance = float(
-                controller_params[checker]['xy_goal_tolerance']
-            )
-            if not 0.0 < xy_tolerance <= args.control_point_tolerance:
-                raise RuntimeError(
-                    'Goal checker tolerance exceeds control point tolerance'
-                )
-            max_speed = float(
-                controller_params['FollowPath']['vx_max']
-            )
-            if not 0.0 < args.initial_speed_limit <= max_speed:
-                raise RuntimeError('Initial speed exceeds MPPI limit')
-            for w in route.waypoints:
-                if (w.speed_limit_mps is not None
-                        and w.speed_limit_mps > max_speed):
-                    raise RuntimeError(
-                        f'{w.id}: speed exceeds MPPI limit'
-                    )
+    controller_params = check_position_goal_checker(params_file)
+    checker = controller_params['goal_checker_plugins'][0]
+    xy_tolerance = float(controller_params[checker]['xy_goal_tolerance'])
+    if not 0.0 < xy_tolerance <= args.control_point_tolerance:
+        raise RuntimeError(
+            'Goal checker tolerance exceeds control point tolerance'
+        )
+    max_speed = float(controller_params['FollowPath']['vx_max'])
+    if not 0.0 < args.initial_speed_limit <= max_speed:
+        raise RuntimeError('Initial speed exceeds MPPI limit')
+    for w in route.waypoints:
+        if (w.speed_limit_mps is not None and w.speed_limit_mps > max_speed):
+            raise RuntimeError(f'{w.id}: speed exceeds MPPI limit')
     rclpy.init()
     nav = BasicNavigator(node_name='waypoint_route_runner')
     try:
@@ -576,12 +544,12 @@ def main():
         nav.destroy_node()
         rclpy.shutdown()
         raise
-    events = WaypointEventPublisher(nav, route.waypoints) if args.execute else None
+    events = WaypointEventPublisher(nav, route.waypoints)
     safety = SafetyClient(nav, timeout=timing(nav, 'safety_heartbeat_timeout_sec'),
-                          mode=args.localization_mode, require_ekf_3d=args.ekf_3d) if args.route_control else None
-    gate = safety if safety is not None else (UrgHealthGate(nav, timeout=timing(nav, 'urg_diagnostic_timeout_sec')) if args.execute else None)
-    tf_buffer = Buffer() if args.execute else None
-    tf_listener = TransformListener(tf_buffer, nav, spin_thread=False) if args.execute else None
+                          mode=args.localization_mode, require_ekf_3d=args.ekf_3d)
+    gate = safety
+    tf_buffer = Buffer()
+    tf_listener = TransformListener(tf_buffer, nav, spin_thread=False)
     watchdog = None
     speed_publisher = None
     motion = None
@@ -596,30 +564,33 @@ def main():
         )
         verify_live_configuration(nav, map_file, params_file)
         wait_for_gate(nav, gate)
-        if args.route_control:
-            watchdog = VelocityCommandClient(
-                nav, initial_limit=args.initial_speed_limit,
-                response_timeout=timing(nav, 'manager_response_timeout_sec'),
-            )
-            watchdog.start()
-            motion = RobotMotionMonitor(nav, timeout=timing(nav, 'odom_timeout_sec'),
-                                        stable_time=timing(nav, 'stop_stable_time_sec'))
-            gate = RouteSafetyGate(safety, motion, watchdog)
-            speed_publisher = RouteSpeedPublisher(
-                nav, args.initial_speed_limit,
-            )
-            speed_publisher.publish()
-            events.progress.speed_limit = args.initial_speed_limit
-            events.publish_status()
-            wait_for_gate(nav, gate)
-            wait_stopped(nav, gate, motion)
+        watchdog = VelocityCommandClient(
+            nav,
+            initial_limit=args.initial_speed_limit,
+            response_timeout=timing(nav, 'manager_response_timeout_sec'),
+        )
+        watchdog.start()
+        motion = RobotMotionMonitor(
+            nav,
+            timeout=timing(nav, 'odom_timeout_sec'),
+            stable_time=timing(nav, 'stop_stable_time_sec')
+        )
+        gate = RouteSafetyGate(safety, motion, watchdog)
+        speed_publisher = RouteSpeedPublisher(
+            nav, args.initial_speed_limit,
+        )
+        speed_publisher.publish()
+        events.progress.speed_limit = args.initial_speed_limit
+        events.publish_status()
+        wait_for_gate(nav, gate)
+        wait_stopped(nav, gate, motion)
 
         connection_guard = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
         wait_for_gate(nav, gate)
         wait_stopped(nav, gate, motion)
         safety.acknowledge()
         helpers = SimpleNamespace(
-            make_pose=make_pose, wait_stopped=wait_stopped,
+            wait_stopped=wait_stopped,
             check_current_pose=check_current_pose, release_for_task=release_for_task,
             wait_nav_task=wait_nav_task, wait_for_safety_resume=wait_for_safety_resume,
             cancel_and_confirm=cancel_and_confirm, verify_control_point=verify_control_point,

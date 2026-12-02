@@ -125,7 +125,7 @@ def route_heading(route: Route, index: int):
 def to_dict(route: Route):
     route.validate()
     return {
-        'version': 2,
+        'version': 3,
         'frame_id': route.frame_id,
         'map_yaml': route.map_yaml,
         'waypoints': [
@@ -146,10 +146,13 @@ def to_dict(route: Route):
 
 
 def from_dict(data, expected_map_yaml: str):
-    if not isinstance(data, dict) or data.get('version') not in (1, 2):
-        raise ValueError('Expected waypoint route version 1 or 2')
+    if (not isinstance(data, dict)
+            or type(data.get('version')) is not int
+            or data['version'] not in (1, 2, 3)):
+        raise ValueError('Expected waypoint route version 1, 2, or 3')
     if not isinstance(data.get('waypoints'), list):
         raise ValueError('Missing waypoints array')
+    version = data['version']
     allowed = {
         'id', 'x', 'y', 'skippable',
         'yaw', 'orientation_required',

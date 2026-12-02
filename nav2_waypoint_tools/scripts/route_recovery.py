@@ -1,60 +1,18 @@
-"""Saved-path retry/skip using the existing local costmap; no path search or motion commands."""
 import math
 from pathlib import Path
 import time
+
 from map_geometry import GridMap
+from mission_route import protected
 from route_timing import timing
 
 
 def may_skip(waypoint, count, limit, blocked):
-    return (
-        blocked
-        and count < limit
-        and waypoint.skippable
-        and not waypoint.orientation_required
-        and not waypoint.wait_for_input
-        and waypoint.speed_limit_mps is None
-    )
-
-
-def distance(a, b):
-    return math.hypot(a[0]-b[0], a[1]-b[1])
+    return (blocked and count < limit and not protected(waypoint))
 
 
 def angle_diff(a, b):
     return math.atan2(math.sin(a-b), math.cos(a-b))
-
-
-def remaining_path(points, current, max_offset=0.50):
-    """Trim only along the existing ordered reference. Reject ambiguous loop crossings.
-
-    Never connect the actual pose to a path point with an invented straight line.
-    Zero-length rotation samples remain in the untrimmed suffix.
-    """
-    if len(points) < 2 or not all(math.isfinite(v) for p in points for v in p):
-        raise RuntimeError('Invalid saved reference')
-    if not all(math.isfinite(v) for v in current):
-        raise RuntimeError('Invalid live pose')
-    arcs = [0.0]
-    for a, b in zip(points, points[1:]):
-        arcs.append(arcs[-1]+distance(a, b))
-    offsets = [distance(current, p) for p in points]
-    best = min(offsets)
-    if best > max_offset:
-        raise RuntimeError(f'Robot too far from remaining reference: {best:.3f} m')
-    close = [i for i, d in enumerate(offsets) if d <= min(max_offset, best+0.05)]
-    if arcs[close[-1]]-arcs[close[0]] > 0.50:
-        raise RuntimeError('Ambiguous progress on saved reference')
-    # Prefer earlier samples on a tie, preserving remaining in-place turns.
-    index = min(close, key=lambda i: (offsets[i], i))
-    return list(points[index:])
-
-
-def join_paths(tail, following, seam_tolerance=0.01):
-    if not tail or len(following) < 2 or distance(tail[-1], following[0]) > seam_tolerance:
-        raise RuntimeError('Saved reference seam is discontinuous')
-    # Preserve differing yaw even at the same position.
-    return list(tail)+list(following[1:] if tail[-1] == following[0] else following)
 
 
 def planar_transform(point, translation, yaw):
@@ -186,8 +144,3 @@ class RouteRecovery:
         grid, translation, yaw = self.snapshot(gate, motion, watchdog)
         local_target = planar_transform(target, translation, yaw)
         return observed_goal_blocked(self.static_grid, grid, target, local_target, self.footprint, self.clearance)
-
-    def remaining(self, points, gate, motion, watchdog):
-        self.check_hold(gate, motion, watchdog)
-        current = self.current_pose()
-        return remaining_path(points, current, self.args.recovery_max_offset)
