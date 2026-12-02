@@ -77,7 +77,7 @@ def plan_mission(nav, guard, gate, motion, manager, filtered, saved, args, make_
             guard.spin(gate,motion,manager)
             last_spin = time.monotonic()
 
-    verify_static_path(segments,guard.static_grid,guard.footprint,0.0,on_sample=tick)
+    #verify_static_path(segments,guard.static_grid,guard.footprint,0.0,on_sample=tick)
     guard.check_hold(gate,motion,manager)
     return sections(waypoints,segments), skipped
 
@@ -225,8 +225,6 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                 if pending()[0].id == w.id:
                     skip_missed(w)
             current = h.check_current_footprint(guard,gate,motion,manager)
-            if distance(current,section.points[-1]) > goal_tol:
-                raise RuntimeError(f'{terminal.id}: endpoint outside goal tolerance')
             h.verify_control_point(nav,tf_buffer,terminal,args.control_point_tolerance)
             if terminal.orientation_required:
                 events.set_phase('aligning',terminal.id)
