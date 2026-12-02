@@ -1,85 +1,36 @@
-"""Load an evaluated, complete static route; never generate or command motion here."""
-import csv
-import hashlib
 import math
-from route_timing import timing
 from pathlib import Path
 
 import yaml
 
-
-def digest(path):
-    h = hashlib.sha256()
-    with Path(path).expanduser().open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            h.update(block)
-    return h.hexdigest()
+from route_timing import timing
 
 
 def distance(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def load_saved_route(directory, route):
-    """Load a saved reference route."""
-    directory = Path(directory).resolve(strict=True)
-    report = yaml.safe_load((directory / 'report.yaml').read_text(encoding='utf-8'))
-    summary = report['summary']
-    points = route.waypoints
-    if len(points) < 2 or report.get('frame_id') != 'map' or report.get('error') is not None:
-        raise ValueError('Invalid or interrupted planning report')
-    if not all(summary.get(k) is True for k in ('required_route_planned', 'all_waypoints_included', 'continuous_path_available')):
-        raise ValueError('Saved route must include all waypoints in one continuous section')
-    n = len(points)
-    if (summary.get('waypoint_count') != n or summary.get('attempted_segments') != n-1
-            or summary.get('successful_segments') != n-1 or summary.get('failed_attempts') != 0
-            or summary.get('skipped_ids') != [] or summary.get('failed_or_unreached_required_ids') != []):
-        raise ValueError('Report segment counts or status do not match the route')
-    report_rows = report['waypoints']
-    if len(report_rows) != n:
-        raise ValueError('Report waypoint count differs')
-    for i, (w, row) in enumerate(zip(points, report_rows)):
-        expected = dict(id=w.id, x=w.x, y=w.y, required=not w.skippable,
-                        orientation_required=w.orientation_required, wait_time_sec=w.wait_time_sec,
-                        speed_limit_mps=w.speed_limit_mps, status='anchor' if i == 0 else 'planned')
-        if any(row.get(k) != v for k, v in expected.items()):
-            raise ValueError(f'Report waypoint differs: {w.id}')
-        if i and (row.get('from_id') != points[i-1].id or row.get('section') != 1):
-            raise ValueError(f'Report section differs: {w.id}')
-    segments = {w.id: [] for w in points[1:]}
-    i = 1
-    with (directory / 'path.csv').open(encoding='utf-8', newline='') as stream:
-        for row in csv.DictReader(stream):
-            if i >= n:
-                raise ValueError('Unexpected extra segment')
-            if row['to_id'] != points[i].id:
-                if not segments[points[i].id] or i+1 >= n or row['to_id'] != points[i+1].id:
-                    raise ValueError('CSV segment order differs')
-                i += 1
-            target = points[i]
-            poses = segments[target.id]
-            if (int(row['section']) != 1 or row['from_id'] != points[i-1].id
-                    or int(row['index']) != len(poses)):
-                raise ValueError(f'Invalid CSV segment or index: {target.id}')
-            pose = tuple(float(row[k]) for k in ('x', 'y', 'yaw_rad'))
-            if not all(math.isfinite(v) for v in pose):
-                raise ValueError('Nonfinite path pose')
-            poses.append(pose)
-    previous = None
-    for j, w in enumerate(points[1:], 1):
-        poses = segments[w.id]
-        start = points[j-1]
-        if len(poses) < 2 or len(poses) != report_rows[j].get('pose_count'):
-            raise ValueError(f'Missing or degenerate path: {w.id}')
-        if distance(poses[0], (start.x, start.y)) > 0.10 or distance(poses[-1], (w.x, w.y)) > 0.10:
-            raise ValueError(f'Path endpoints differ from waypoint: {w.id}')
-        if previous is not None and distance(previous, poses[0]) > 0.01:
-            raise ValueError(f'Path seam is discontinuous: {w.id}')
-        length = sum(distance(a, b) for a, b in zip(poses, poses[1:]))
-        if not math.isclose(length, float(report_rows[j]['length_m']), rel_tol=1e-7, abs_tol=1e-6):
-            raise ValueError(f'Path length differs from report: {w.id}')
-        previous = poses[-1]
-    return segments
+def reference_segment(start, target, resolution=0.10):
+    if not math.isfinite(resolution) or resolution <= 0.0:
+        raise ValueError('Invalid reference resolution')
+    if not all(math.isfinite(v) for v in (*start, *target)):
+        raise ValueError('Invalid reference pose')
+    x, y, yaw = start
+    tx, ty, tyaw = target
+    dx, dy = tx - x, ty - y
+    length = math.hypot(dx, dy)
+    if length <= 1e-9:
+        return [start] if start == target else [start, target]
+    count = max(1, math.ceil(length / resolution))
+    if count > 20000:
+        raise RuntimeError('Reference segment too long')
+    heading = math.atan2(dy, dx)
+    points = [start]
+    for i in range(1, count):
+        t = i / count
+        points.append((x + dx*t, y + dy*t, heading))
+    points.append(target)
+    return points
 
 
 def verify_static_path(segments, grid, footprint, clearance, *, on_sample=None):
@@ -99,7 +50,7 @@ def verify_static_path(segments, grid, footprint, clearance, *, on_sample=None):
             # Verify endpoint before interpolation to reject out-of-map corrupt data.
             safe, reason = grid.clearance_check(*pose, footprint, clearance, True)
             if not safe:
-                raise ValueError(f'{target}: saved path unsafe at ({pose[0]:.3f}, {pose[1]:.3f}): {reason}')
+                raise ValueError(f'{target}: reference path unsafe at ({pose[0]:.3f}, {pose[1]:.3f}): {reason}')
             for i in range(1, count):
                 if on_sample is not None:
                     on_sample()
@@ -107,7 +58,7 @@ def verify_static_path(segments, grid, footprint, clearance, *, on_sample=None):
                 sample = (a[0]+t*(pose[0]-a[0]), a[1]+t*(pose[1]-a[1]), a[2]+t*delta)
                 safe, reason = grid.clearance_check(*sample, footprint, clearance, True)
                 if not safe:
-                    raise ValueError(f'{target}: saved path unsafe between poses at ({sample[0]:.3f}, {sample[1]:.3f}): {reason}')
+                    raise ValueError(f'{target}: reference path unsafe between poses at ({sample[0]:.3f}, {sample[1]:.3f}): {reason}')
             previous = pose
 
 

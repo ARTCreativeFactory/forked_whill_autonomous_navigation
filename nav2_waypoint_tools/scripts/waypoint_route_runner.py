@@ -32,7 +32,7 @@ import yaml
 
 from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import load_route, filter_unsafe_route
-from saved_global_route import verify_live_configuration
+from reference_path import verify_live_configuration
 from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
 from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
@@ -539,9 +539,11 @@ def main():
         print(f'  SKIP {entry["id"]}: {entry["reason"]}')
     for i, wp in enumerate(filtered.waypoints):
         speed = 'inherit' if wp.speed_limit_mps is None else f'{wp.speed_limit_mps:.2f} m/s'
-        print(f'  {i+1}. {wp.id}: ({wp.x:.2f},{wp.y:.2f}), '
-              f'required={not wp.skippable}, yaw_required={wp.orientation_required}, '
-              f'wait={wp.wait_time_sec:g} s, speed={speed}')
+        wait = wp.wait_time_sec > 0.0
+        print(
+            f'  {i+1}. {wp.id}: ({wp.x:.2f},{wp.y:.2f}), '
+            f'required={not wp.skippable}, yaw_required={wp.orientation_required}, '
+            f'wait={wait}, speed={speed}')
     if not args.execute:
         print('WAYPOINT CHECK ONLY. Add --execute to move the robot.')
         return 0

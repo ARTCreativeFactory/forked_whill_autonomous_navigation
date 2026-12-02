@@ -134,7 +134,7 @@ function render() {
     ctx.strokeStyle = active ? '#202e38' : !wp.skippable ? '#202e38' : '#237cb8'; ctx.lineWidth = (active ? 3 : 1.8)/view.scale;ctx.stroke();
     if (wait && speed) {ctx.fillStyle='#d49b33';ctx.fillRect(p.x,p.y-r,r,2*r);}
     if (active || wait || speed) {
-      const detail = `${wait ? ` ${wp.wait_time_sec}s` : ''}${speed ? ` ${wp.speed_limit_mps}m/s` : ''}`;
+      const detail = `${wait ? ' WAIT' : ''}${speed ? ` ${wp.speed_limit_mps}m/s` : ''}`;
       ctx.font = `${12/view.scale}px sans-serif`;ctx.fillStyle='#1b2c3a';ctx.fillText(wp.id+detail,p.x+9/view.scale,p.y-10/view.scale);
     }
   }

@@ -1,33 +1,11 @@
 import math
 import time
-from types import SimpleNamespace
 
 from mission_route import Progress, MissedPoint, sections, protected, effective_limit, distance
-from saved_global_route import make_path, verify_static_path, send_path
+from reference_path import reference_segment, make_path, verify_static_path, send_path
 from waypoint_route_core import route_heading
 from route_timing import timing
 from robot_system_monitor.health import require_healthy
-
-
-def reference_segment(start, target, resolution=0.10):
-    x,y,yaw = current
-    tx,ty,tyaw = target
-    if not math.isfinite(resolution) or resolution <= 0.0:
-        raise ValueError('Invalid reference resolution')
-    dx, dy = tx - x, ty - y
-    length = math.hypot(dx, dy)
-    if length <= 1e-9:
-        return [start] if start == target else [start, target]
-    count = max(1, math.ceil(length / resolution))
-    if count > 20000:
-        raise RuntimeError('Reference segment too long')
-    heading = math.atan2(dy, dx)
-    points = [start]
-    for i in range(1, count):
-        t = i / count
-        points.append((x + dx*t, y + dy*t, heading))
-    points.append(target)
-    return points
 
 
 def build_mission(nav, guard, gate, motion, manager, route, args):
@@ -71,8 +49,8 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
     from nav_msgs.msg import Path as NavPath
     from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
     qos = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
-    route_pub = nav.create_publisher(NavPath,'/saved_global_route',qos)
-    segment_pub = nav.create_publisher(NavPath,'/saved_global_segment',qos)
+    route_pub = nav.create_publisher(NavPath,'/reference_path',qos)
+    segment_pub = nav.create_publisher(NavPath,'/reference_segment',qos)
     route_pub.publish(make_path(nav,[p for section in mission for p in section.points]))
     print(f'Continuous mission: {len(mission)} FollowPath sections; waypoint reference path only', flush=True)
     events.send('started')

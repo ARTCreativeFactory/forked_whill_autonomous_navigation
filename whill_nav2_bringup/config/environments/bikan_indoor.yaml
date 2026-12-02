@@ -5,7 +5,4 @@ environment:
   prior_3d_map: /home/selab/data/bikan_indoor/PCD/merged_map.pcd
   waypoints_file: /home/selab/data/bikan_indoor/maps/waypoints.yaml
 
-  global_costmap_resolution: 0.05
-  lattice_filepath: /home/selab/ros2_ws/src/whill_autonomous_navigation/whill_nav2_bringup/config/lattice/diff_5cm.json
-
   use_sim_time: false

@@ -61,8 +61,8 @@ class WebMonitor(Node):
         self.monitor_subscriptions = [
             self.create_subscription(DiagnosticArray, '/system/health', self.on_health, status_qos),
             self.create_subscription(DiagnosticArray, '/navigation/safety_status', self.on_safety_status, status_qos),
-            self.create_subscription(NavPath, '/saved_global_route', self.on_saved_global_route, path_qos),
-            self.create_subscription(NavPath, '/saved_global_segment', self.on_saved_global_segment, path_qos),
+            self.create_subscription(NavPath, '/reference_path', self.on_saved_global_route, path_qos),
+            self.create_subscription(NavPath, '/reference_segment', self.on_saved_global_segment, path_qos),
             self.create_subscription(String, '/system/status', self.on_system, status_qos),
             self.create_subscription(String, '/system/performance', self.on_performance, status_qos),
             self.create_subscription(String, '/navigation/waypoint_event', self.on_waypoint, status_qos),

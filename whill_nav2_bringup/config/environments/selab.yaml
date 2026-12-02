@@ -5,7 +5,4 @@ environment:
   prior_3d_map: /home/selab/data/selab/pointcloud_2016-02-12-01-30-04_replay_loop_closed.pcd
   waypoints_file: /home/selab/data/selab/nav2_map_csf/waypoints.yaml
 
-  global_costmap_resolution: 0.12
-  lattice_filepath: /home/selab/ros2_ws/src/whill_autonomous_navigation/whill_nav2_bringup/config/lattice/diff_12cm.json
-
   use_sim_time: false
