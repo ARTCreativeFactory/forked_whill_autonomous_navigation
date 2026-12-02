@@ -26,6 +26,8 @@ install(FILES
   scripts/route_velocity_command_client.py
   scripts/route_progress.py
   scripts/route_timing.py
+  scripts/mission_route.py
+  scripts/mission_execution.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

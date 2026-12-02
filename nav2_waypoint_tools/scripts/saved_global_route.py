@@ -82,7 +82,7 @@ def load_saved_route(directory, route):
     return segments
 
 
-def verify_static_path(segments, grid, footprint, clearance):
+def verify_static_path(segments, grid, footprint, clearance, *, on_sample=None):
     """Conservative sampled swept-footprint screening, including inter-segment yaw changes."""
     step = grid.resolution / 2.0
     angle_step = math.radians(5.0)
@@ -91,6 +91,8 @@ def verify_static_path(segments, grid, footprint, clearance):
     previous = None
     for target, poses in segments.items():
         for pose in poses:
+            if on_sample is not None:
+                on_sample()
             a = previous if previous is not None else pose
             delta = math.atan2(math.sin(pose[2]-a[2]), math.cos(pose[2]-a[2]))
             count = max(1, math.ceil(distance(a, pose)/step), math.ceil(abs(delta)/angle_step))
@@ -99,6 +101,8 @@ def verify_static_path(segments, grid, footprint, clearance):
             if not safe:
                 raise ValueError(f'{target}: saved path unsafe at ({pose[0]:.3f}, {pose[1]:.3f}): {reason}')
             for i in range(1, count):
+                if on_sample is not None:
+                    on_sample()
                 t = i/count
                 sample = (a[0]+t*(pose[0]-a[0]), a[1]+t*(pose[1]-a[1]), a[2]+t*delta)
                 safe, reason = grid.clearance_check(*sample, footprint, clearance, True)
