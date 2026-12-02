@@ -7,12 +7,24 @@ from mission_route import sections,Progress,MissedPoint,effective_limit,append_p
 
 
 def wp(name,x,y=0,wait=0,yaw=False,speed=None,optional=True):
-    return SimpleNamespace(id=name,x=x,y=y,wait_time_sec=wait,orientation_required=yaw,speed_limit_mps=speed,skippable=optional)
+    return SimpleNamespace(
+        id=name,x=x,y=y,
+        wait_for_input=wait,
+        orientation_required=yaw,
+        speed_limit_mps=speed,
+        skippable=optional
+    )
 
 
 class MissionTest(unittest.TestCase):
     def test_group(self):
-        w=[wp('a',0),wp('b',1,speed=.2),wp('c',2,wait=10),wp('d',3,optional=False),wp('e',4)]
+        w = [
+            wp('a', 0),
+            wp('b', 1, speed=.2, optional=False),
+            wp('c', 2, wait=True, optional=False),
+            wp('d', 3, optional=False),
+            wp('e', 4),
+        ]
         paths={p.id:[(max(0,p.x-1),0,0),(p.x,0,0)] for p in w}
         s=sections(w,paths)
         self.assertEqual([[p.id for p,_ in v.marks] for v in s],[['a','b','c'],['d','e']])

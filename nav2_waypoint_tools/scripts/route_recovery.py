@@ -7,9 +7,14 @@ from route_timing import timing
 
 
 def may_skip(waypoint, count, limit, blocked):
-    return (blocked and count < limit and waypoint.skippable
-            and not waypoint.orientation_required and waypoint.wait_time_sec == 0.0
-            and waypoint.speed_limit_mps is None)
+    return (
+        blocked
+        and count < limit
+        and waypoint.skippable
+        and not waypoint.orientation_required
+        and not waypoint.wait_for_input
+        and waypoint.speed_limit_mps is None
+    )
 
 
 def distance(a, b):

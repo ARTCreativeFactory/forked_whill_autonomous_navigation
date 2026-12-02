@@ -106,6 +106,33 @@ class RouteTests(unittest.TestCase):
         self.assertIsNone(w.speed_limit_mps)
         self.assertEqual(w.description, '')
 
+    def test_version2_wait_migration(self):
+        data = {
+            'version': 2,
+            'frame_id': 'map',
+            'map_yaml': '/tmp/map.yaml',
+            'waypoints': [
+                {
+                    'id': 'wp001',
+                    'x': 0.0,
+                    'y': 0.0,
+                    'skippable': False,
+                    'wait_time_sec': 10.0,
+                },
+            ],
+        }
+        route = from_dict(data, '/tmp/map.yaml')
+        self.assertTrue(route.waypoints[0].wait_for_input)
+        self.assertFalse(route.waypoints[0].skippable)
+
+    def test_wait_point_cannot_be_skipped(self):
+        route = self.make_route()
+        id = route.waypoints[0].id
+        with self.assertRaises(ValueError):
+            route.update(
+                id, skippable=True, wait_for_input=True,
+            )
+
     def test_duplicate_rejected(self):
         route = self.make_route()
         route.waypoints.append(Waypoint(route.waypoints[0].id, 0, 0))

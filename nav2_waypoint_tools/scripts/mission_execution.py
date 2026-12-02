@@ -188,7 +188,7 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                 h.verify_control_point(nav,tf_buffer,terminal,args.control_point_tolerance)
             record(terminal,'reached')
             progress.advance(terminal)
-            if terminal.wait_time_sec > 0:
+            if terminal.wait_for_input:
                 events.send('waiting',terminal.id)
                 h.wait_at_waypoint(nav,gate,motion,tf_buffer,terminal,args.control_point_tolerance,events=events)
                 events.send('wait_completed',terminal.id)

@@ -124,7 +124,7 @@ function render() {
   const current = state?.mission?.current;
   for (const wp of route) {
     const p = worldToPixel(wp.x,wp.y), active = wp.id === current;
-    const wait = wp.wait_time_sec > 0, speed = Number.isFinite(wp.speed_limit_mps);
+    const wait = wp.wait_for_input === true, speed = Number.isFinite(wp.speed_limit_mps);
     const r = (active ? 7 : wait || speed ? 5.5 : 3.4)/view.scale;
     ctx.beginPath();
     if (wait) ctx.rect(p.x-r,p.y-r,2*r,2*r);
@@ -279,7 +279,8 @@ function showState(data) {
   $('mission-next').textContent = `次の登録点（スキップ前）：${m.next || '—'}`;
   const wp = m.route_match === true ? route.find(p=>p.id===m.current) : null;
   $('mission-description').textContent = wp?.description || '';
-  $('mission-wait').textContent = phase==='waiting' ? `一時停止残り：${Number.isFinite(m.wait_remaining_sec) ? m.wait_remaining_sec.toFixed(1)+' 秒' : '未取得'}${Number.isFinite(m.wait_time_sec) ? ` ／ 設定 ${m.wait_time_sec} 秒` : ''}` : '停止残り時間：—';
+  $('mission-wait').textContent = phase === 'waiting' ? '一時停止中：制御PCで [g] キーを押して再開要求'
+  : '一時停止：—';
   const limit = data.speed_limit, wd = data.velocity_command;
   $('route-speed').textContent = !limit ? '未取得' : limit.value === 0 ? '制限解除' : `${limit.value.toFixed(2)} ${limit.percentage ? '%' : 'm/s'}`;
   $('velocity-command-speed').textContent = wd ? `${wd.forward_limit_mps.toFixed(2)} m/s` : '未取得';
@@ -350,7 +351,7 @@ setInterval(()=>{
     // Suppress stale telemetry, not just the connection indicator.
     if(state){state={...state,pose:null,velocity:null,plan:[],costmap:null,system_ready:null,whill:{state:'unknown'},
       localization:{state:'unknown'},nav2:{state:'unknown'},sensors:{},performance:null,performance_status:'lost',
-      velocity_command:null,health:null,safety:null,waypoint_event:null,saved_global_route:[],saved_global_segment:[],speed_limit:null,mission:{...state.mission,phase:'unknown',total:null,reached:null,skipped:null,current:null,next:null,reason:null,wait_remaining_sec:null,source:'lost'}};showState(state);scheduleRender();}
+      velocity_command:null,health:null,safety:null,waypoint_event:null,saved_global_route:[],saved_global_segment:[],speed_limit:null,mission:{...state.mission,phase:'unknown',total:null,reached:null,skipped:null,current:null,next:null,reason:null,wait_for_input:null,source:'lost'}};showState(state);scheduleRender();}
   }
   $('last-update').textContent = connectedAt ? `最終更新：${age.toFixed(1)}秒前` : '最終更新：なし';
 },1000);

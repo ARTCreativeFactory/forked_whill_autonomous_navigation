@@ -9,11 +9,16 @@ def distance(a, b):
 
 
 def protected(w):
-    return not w.skippable or w.orientation_required or w.wait_time_sec > 0 or w.speed_limit_mps is not None
+    return (
+        not w.skippable
+        or w.orientation_required
+        or w.wait_for_input
+        or w.speed_limit_mps is not None
+    )
 
 
 def stop_boundary(w, final=False):
-    return final or w.wait_time_sec > 0 or w.orientation_required
+    return final or w.wait_for_input or w.orientation_required
 
 
 def append_path(points, segment, seam=0.01):

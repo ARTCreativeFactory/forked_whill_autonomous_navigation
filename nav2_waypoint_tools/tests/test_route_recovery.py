@@ -10,7 +10,7 @@ from route_recovery import join_paths, may_skip, observed_goal_blocked, planar_t
 
 class RouteRecoveryTest(unittest.TestCase):
     def setUp(self):
-        self.w = SimpleNamespace(skippable=True, orientation_required=False, wait_time_sec=0.0, speed_limit_mps=None)
+        self.w = SimpleNamespace(skippable=True, orientation_required=False, wait_for_input=False, speed_limit_mps=None)
         self.points = [(i/10, 0.0, 0.0) for i in range(21)]
 
     def test_skip_optional_blocked(self):
@@ -18,7 +18,7 @@ class RouteRecoveryTest(unittest.TestCase):
         self.assertFalse(may_skip(self.w, 0, 3, False))
 
     def test_protected_points(self):
-        for key, value in [('skippable', False), ('orientation_required', True), ('wait_time_sec', 1.0), ('speed_limit_mps', 0.1)]:
+        for key, value in [('skippable', False), ('orientation_required', True), ('wait_for_input', True), ('speed_limit_mps', 0.1)]:
             w = SimpleNamespace(**{**vars(self.w), key: value})
             self.assertFalse(may_skip(w, 0, 3, True))
 

@@ -21,7 +21,7 @@ class Waypoint:
     skippable: bool = True
     yaw: float | None = None
     orientation_required: bool = False
-    wait_time_sec: float = 0.0
+    wait_for_input: bool = False
     speed_limit_mps: float | None = None
     description: str = ''
 
@@ -30,16 +30,12 @@ class Waypoint:
             raise ValueError(f'Invalid waypoint ID: {self.id!r}')
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (self.x, self.y)):
             raise ValueError(f'Waypoint {self.id}: coordinates must be finite')
-        if not isinstance(self.skippable, bool) or not isinstance(self.orientation_required, bool):
+        if not all(isinstance(v, bool) for v in (self.skippable, self.orientation_required, self.wait_for_input)):
             raise ValueError(f'Waypoint {self.id}: boolean property required')
         if self.yaw is not None and (not isinstance(self.yaw, (int, float)) or not math.isfinite(self.yaw)):
             raise ValueError(f'Waypoint {self.id}: yaw must be finite or null')
         if self.orientation_required and self.yaw is None:
             raise ValueError(f'Waypoint {self.id}: orientation_required needs yaw')
-        if (type(self.wait_time_sec) not in (int, float)
-                or not math.isfinite(self.wait_time_sec)
-                or self.wait_time_sec < 0.0):
-            raise ValueError(f'Waypoint {self.id}: invalid wait time')
         if self.speed_limit_mps is not None:
             if (type(self.speed_limit_mps) not in (int, float)
                     or not math.isfinite(self.speed_limit_mps)
@@ -48,7 +44,7 @@ class Waypoint:
         if not isinstance(self.description, str):
             raise ValueError(f'Waypoint {self.id}: invalid description')
         if self.skippable and (
-                self.wait_time_sec > 0.0 or self.speed_limit_mps is not None):
+                self.wait_for_input or self.speed_limit_mps is not None):
             raise ValueError(f'Waypoint {self.id}: control point cannot be skipped')
 
 
@@ -134,11 +130,13 @@ def to_dict(route: Route):
         'map_yaml': route.map_yaml,
         'waypoints': [
             {
-                'id': w.id, 'x': w.x, 'y': w.y,
+                'id': w.id,
+                'x': w.x,
+                'y': w.y,
                 'skippable': w.skippable,
                 'yaw': w.yaw,
                 'orientation_required': w.orientation_required,
-                'wait_time_sec': w.wait_time_sec,
+                'wait_for_input': w.wait_for_input,
                 'speed_limit_mps': w.speed_limit_mps,
                 'description': w.description,
             }
@@ -156,15 +154,23 @@ def from_dict(data, expected_map_yaml: str):
         'id', 'x', 'y', 'skippable',
         'yaw', 'orientation_required',
     }
-    if data['version'] == 2:
-        allowed.update({
-            'wait_time_sec', 'speed_limit_mps', 'description',
-        })
+    if version >= 2:
+        allowed.update({'speed_limit_mps', 'description'})
+    if version == 2:
+        allowed.add('wait_time_sec')
+    elif version == 3:
+        allowed.add('wait_for_input')
     waypoints = []
     for row in data['waypoints']:
         if not isinstance(row, dict) or not set(row) <= allowed:
             raise ValueError('Invalid waypoint record')
         normalized = dict(row)
+        if version == 2:
+            wait = normalized.pop('wait_time_sec', 0.0)
+            if (type(wait) not in (int, float)
+                    or not math.isfinite(wait) or wait < 0.0):
+                raise ValueError('Invalid legacy waypoint wait time')
+            normalized['wait_for_input'] = wait > 0.0
         for key in ('x', 'y', 'yaw'):
             value = normalized.get(key)
             if key == 'yaw' and value is None:
@@ -179,7 +185,11 @@ def from_dict(data, expected_map_yaml: str):
                 raise ValueError(f'Waypoint {normalized.get("id")}: non-finite {key}')
             normalized[key] = value
         waypoints.append(Waypoint(**normalized))
-    route = Route(frame_id=data.get('frame_id', ''), map_yaml=str(data.get('map_yaml', '')), waypoints=waypoints)
+    route = Route(
+        frame_id=data.get('frame_id', ''),
+        map_yaml=str(data.get('map_yaml', '')),
+        waypoints=waypoints
+    )
     route.validate()
     actual = Path(route.map_yaml).expanduser().resolve()
     expected = Path(expected_map_yaml).expanduser().resolve()

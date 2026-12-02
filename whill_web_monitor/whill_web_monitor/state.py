@@ -52,7 +52,7 @@ class MonitorState:
                   'aligning', 'stopping', 'safe_hold',
                   'at_waypoint', 'waiting', 'applying_speed', 'finalizing',
                   'completed', 'aborted', 'safety_warning'}
-        if not isinstance(data, dict) or data.get('schema_version') != 1:
+        if not isinstance(data, dict) or data.get('schema_version') != 2:
             return False
         mission_id, seq, phase = data.get('mission_id'), data.get('sequence'), data.get('phase')
         total, reached, skipped = (data.get(k) for k in ('total', 'reached', 'skipped'))
@@ -71,11 +71,16 @@ class MonitorState:
             if value is not None and (not isinstance(value, str) or len(value) > (200 if key == 'reason' else 48)):
                 return False
             safe[key] = value
-        for key in ('wait_time_sec', 'wait_remaining_sec', 'speed_limit_mps'):
-            value = data.get(key)
-            if value is not None and (type(value) not in (float, int) or not math.isfinite(value) or value < 0):
-                return False
-            safe[key] = value
+        wait = data.get('wait_for_input')
+        if wait is not None and type(wait) is not bool:
+            return False
+        safe['wait_for_input'] = wait
+        speed = data.get('speed_limit_mps')
+        if speed is not None and (
+                type(speed) not in (float, int)
+                or not math.isfinite(speed) or speed < 0):
+            return False
+        safe['speed_limit_mps'] = speed
         safe['route_match'] = None if not self.route_hash else digest == self.route_hash
         if safe['route_match'] and (total != len(self.route) or any(safe[k] is not None and safe[k] not in self.route_ids for k in ('current', 'next'))):
             safe['route_match'] = False
@@ -131,7 +136,7 @@ class MonitorState:
                 result['source'] = 'last_terminal'
             else:
                 result.update(phase='unknown', total=None, reached=None, skipped=None, reason=None)
-            result.update(current=None, next=None, wait_remaining_sec=None, speed_limit_mps=None)
+            result.update(current=None, next=None, wait_for_input=None, speed_limit_mps=None)
         return result
 
     def snapshot(self):

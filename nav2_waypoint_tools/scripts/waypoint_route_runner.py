@@ -64,9 +64,9 @@ class WaypointEventPublisher:
         except Exception as error:
             self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
-    def set_phase(self, phase, waypoint_id=None, wait_deadline=None):
+    def set_phase(self, phase, waypoint_id=None):
         try:
-            self.progress.set_phase(phase, waypoint_id, wait_deadline)
+            self.progress.set_phase(phase, waypoint_id)
             self.publish_status()
         except Exception as error:
             self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
@@ -524,7 +524,7 @@ def main():
     params_file = args.nav2_params.expanduser().resolve()
     route = load_route(args.route, str(map_file))
     route.validate(require_goals=True)
-    if args.execute and any(w.wait_time_sec > 0.0 for w in route.waypoints):
+    if args.execute and any(w.wait_for_input for w in route.waypoints):
         if not sys.stdin.isatty():
             raise RuntimeError(
                 'Routes with wait points require an interactive terminal'
@@ -539,24 +539,15 @@ def main():
         print(f'  SKIP {entry["id"]}: {entry["reason"]}')
     for i, wp in enumerate(filtered.waypoints):
         speed = 'inherit' if wp.speed_limit_mps is None else f'{wp.speed_limit_mps:.2f} m/s'
-        wait = wp.wait_time_sec > 0.0
         print(
             f'  {i+1}. {wp.id}: ({wp.x:.2f},{wp.y:.2f}), '
             f'required={not wp.skippable}, yaw_required={wp.orientation_required}, '
-            f'wait={wait}, speed={speed}')
+            f'wait={wp.wait_for_input}, speed={speed}')
     if not args.execute:
         print('WAYPOINT CHECK ONLY. Add --execute to move the robot.')
         return 0
     if args.execute:
         controller_params = check_position_goal_checker(params_file)
-        has_attributes = any(
-            w.wait_time_sec > 0.0 or w.speed_limit_mps is not None
-            for w in route.waypoints
-        )
-        if has_attributes and not args.route_control:
-            raise RuntimeError(
-                'Attributed route requires --route-control'
-            )
         if args.route_control:
             checker = controller_params['goal_checker_plugins'][0]
             xy_tolerance = float(

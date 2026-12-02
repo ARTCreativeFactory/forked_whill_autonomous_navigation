@@ -169,10 +169,11 @@ class WaypointEditor(Node):
                 else:
                     self.route.update(id, orientation_required=True,
                                       yaw=route_heading(self.route, i))
-            elif operation.startswith('wait:'):
-                seconds = float(operation.split(':')[1])
-                changes = {'wait_time_sec': seconds}
-                if seconds > 0.0:
+            elif operation == 'wait':
+                w = self.route.waypoints[self.route.index(id)]
+                wait = not w.wait_for_input
+                changes = {'wait_for_input': wait}
+                if wait:
                     changes['skippable'] = False
                 self.route.update(id, **changes)
             elif operation.startswith('speed:'):
@@ -235,7 +236,7 @@ class WaypointEditor(Node):
         ball.scale.z = 0.06
         if invalid:
             ball.color.r, ball.color.g, ball.color.b = 0.95, 0.15, 0.12
-        elif w.wait_time_sec > 0.0:
+        elif w.wait_for_input:
             ball.color.r, ball.color.g, ball.color.b = 0.55, 0.25, 0.85
         elif w.speed_limit_mps is not None:
             ball.color.r, ball.color.g, ball.color.b = 0.95, 0.60, 0.05
@@ -249,8 +250,8 @@ class WaypointEditor(Node):
         label = Marker()
         label.type = Marker.TEXT_VIEW_FACING
         labels = [str(number)]
-        if w.wait_time_sec > 0.0:
-            labels.append(f'WAIT {w.wait_time_sec:g}s')
+        if w.wait_for_input:
+            labels.append('WAIT')
         if w.speed_limit_mps is not None:
             labels.append(f'{w.speed_limit_mps:.2f}m/s')
         label.text = '\n'.join(labels)
@@ -287,19 +288,17 @@ class WaypointEditor(Node):
         self.server.clear()
         self.menu = MenuHandler()
         for name, action in (
-            ('Move earlier', 'up'), ('Move later', 'down'), ('Delete', 'delete'),
+            ('Move earlier', 'up'),
+            ('Move later', 'down'),
+            ('Delete', 'delete'),
             ('Toggle skippable / required', 'skippable'),
             ('Make final goal (required)', 'final'),
             ('Toggle fixed yaw / any yaw', 'yaw'),
-            ('Save YAML', 'save'), ('Reload saved YAML', 'reload'),
+            ('Toggle input wait', 'wait'),
+            ('Save YAML', 'save'),
+            ('Reload saved YAML', 'reload'),
         ):
             self.menu.insert(name, callback=lambda feedback, a=action: self.on_menu(feedback, a))
-        wait_menu = self.menu.insert('Wait time')
-        for seconds in (0, 3, 5, 10, 30, 60):
-            self.menu.insert(
-                f'{seconds} s', parent=wait_menu,
-                callback=lambda fb, v=seconds: self.on_menu(fb, f'wait:{v}'),
-            )
         speed_menu = self.menu.insert('Speed limit')
         for speed in (None, 0.05, 0.10, 0.15, 0.20, 0.25):
             label = 'Inherit previous limit' if speed is None else f'{speed:.2f} m/s'

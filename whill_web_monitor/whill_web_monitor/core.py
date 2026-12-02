@@ -116,7 +116,7 @@ def load_route(route_yaml, map_yaml):
     route_file = Path(route_yaml).expanduser().resolve(strict=True)
     with route_file.open('r', encoding='utf-8') as stream:
         route = yaml.safe_load(stream)
-    if not isinstance(route, dict) or route.get('version') not in (1, 2) or route.get('frame_id') != 'map':
+    if not isinstance(route, dict) or route.get('version') not in (1, 2, 3) or route.get('frame_id') != 'map':
         raise ValueError('Invalid waypoint route version/frame')
     if Path(route.get('map_yaml', '')).expanduser().resolve() != Path(map_yaml).expanduser().resolve():
         raise ValueError('Waypoint route and 2D map do not match')
@@ -136,27 +136,45 @@ def load_route(route_yaml, map_yaml):
         skippable = record.get('skippable', True)
         yaw = record.get('yaw')
         orientation_required = record.get('orientation_required', False)
-        wait = record.get('wait_time_sec', 0.0)
         speed = record.get('speed_limit_mps')
         description = record.get('description', '')
+        version = route['version']
+        if version < 3 and 'wait_for_input' in record:
+            raise ValueError(f'{name}: Version 3 is required for input wait')
+        if version == 3 and 'wait_time_sec' in record:
+            raise ValueError(f'{name}: Legacy wait_time_sec is not allowed')
+        if version == 2:
+            legacy_wait = record.get('wait_time_sec', 0.0)
+            if (type(legacy_wait) not in (int, float)
+                    or not math.isfinite(legacy_wait) or legacy_wait < 0):
+                raise ValueError(f'{name}: invalid legacy wait time')
+            wait = legacy_wait > 0.0
+        else:
+            wait = record.get('wait_for_input', False)
         def valid_number(value):
             return type(value) in (int, float) and math.isfinite(value)
         if type(skippable) is not bool or type(orientation_required) is not bool:
             raise ValueError(f'{name}: invalid boolean property')
         if (yaw is not None and not valid_number(yaw)) or (orientation_required and yaw is None):
             raise ValueError(f'{name}: invalid yaw')
-        if not valid_number(wait) or wait < 0 or (speed is not None and (not valid_number(speed) or speed <= 0)):
-            raise ValueError(f'{name}: invalid wait or speed')
+        if speed is not None and (not valid_number(speed) or speed <= 0):
+            raise ValueError(f'{name}: invalid speed')
         if skippable and (wait > 0 or speed is not None):
             raise ValueError(f'{name}: control point cannot be skipped')
         if not isinstance(description, str):
             raise ValueError(f'{name}: invalid description')
-        if route['version'] == 1 and any(k in record for k in ('wait_time_sec', 'speed_limit_mps', 'description')):
-            raise ValueError(f'{name}: Version 2 is required for control attributes')
-        items.append({'id': name, 'x': float(x), 'y': float(y), 'skippable': skippable,
-                      'yaw': None if yaw is None else float(yaw), 'orientation_required': orientation_required,
-                      'wait_time_sec': float(wait), 'speed_limit_mps': None if speed is None else float(speed),
-                      'description': description})
+        if route['version'] == 1 and any(k in record for k in ('wait_time_sec', 'wait_for_input', 'speed_limit_mps', 'description')):
+            raise ValueError(f'{name}: Version 2 or later is required for control attributes')
+        items.append({
+            'id': name,
+            'x': float(x),
+            'y': float(y),
+            'skippable': skippable,
+            'yaw': None if yaw is None else float(yaw),
+            'orientation_required': orientation_required,
+            'wait_for_input': wait,
+            'speed_limit_mps': None if speed is None else float(speed),
+            'description': description})
     return items
 
 
