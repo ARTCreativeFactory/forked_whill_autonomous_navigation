@@ -3,8 +3,8 @@ velocity_command_manager:
     input_topic: /cmd_vel
     output_topic: /whill/controller/cmd_vel
 
-    command_timeout_sec: 10.0 # 0.4
-    safety_timeout_sec: 10.0 # 0.5
+    command_timeout_sec: 0.4
+    safety_timeout_sec: 0.5
     publish_frequency: 20.0
 
     max_forward_speed: 0.50
@@ -14,6 +14,6 @@ velocity_command_manager:
     route_speed_limit: 0.35
     route_hold: true
     require_route_control: true
-    route_timeout_sec: 10.0 # 1.0
+    route_timeout_sec: 1.0
     route_session: ""
     route_sequence: -1
