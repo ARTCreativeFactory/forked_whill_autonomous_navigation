@@ -2,7 +2,7 @@ import math
 import time
 
 from mission_route import Progress, MissedPoint, sections, effective_limit, distance, rebuild_section
-from reference_path import reference_segment, make_path, verify_static_path, send_path
+from reference_path import reference_segment, make_path, verify_static_path
 from route_recovery import may_skip
 from waypoint_route_core import route_heading
 from route_timing import timing
@@ -40,7 +40,7 @@ def build_mission(nav, guard, gate, motion, manager, route, args):
     return sections(route.waypoints, segments)
 
 
-def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filtered,
+def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     args, controller_params, results, preflight_skips,
                     tf_buffer, helpers):
     h = helpers
@@ -63,7 +63,6 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
     def set_limit(limit):
         if manager.speed_limit != limit:
             manager.set_speed_limit(limit)
-            speed_pub.set_limit(limit)
         events.progress.speed_limit = limit
         events.publish_status()
         require_healthy(gate,'Health check failed while setting speed')
@@ -187,7 +186,7 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     raise RuntimeError(f'{terminal.id}: recovery pose too far from remaining reference')
                 path = make_path(nav,reference)
                 segment_pub.publish(path)
-                send_path(nav,path,checker)
+                nav.send_path(nav,path,checker)
                 h.release_for_task(nav,gate,manager)
                 try:
                     outcome = h.wait_nav_task(nav,gate,args.max_goal_time,manager,
@@ -200,15 +199,13 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     continue
                 except MissedPoint as error:
                     manager.set_hold(True)
-                    if not h.cancel_and_confirm(nav):
+                    if not nav.cancel_and_confirm():
                         raise RuntimeError('Missed waypoint: cancellation not confirmed') from error
                     h.wait_stopped(nav,gate,motion)
                     if not try_skip(error.waypoint):
                         raise
                     continue
                 h.wait_stopped(nav,gate,motion)
-                if outcome == 'failed' and nav.getResult() != h.TaskResult.FAILED:
-                    raise RuntimeError(f'{terminal.id}: unexpected terminal action status')
             if outcome != 'succeeded':
                 if not args.enable_route_recovery:
                     raise RuntimeError(
@@ -237,7 +234,7 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     args.recovery_wait, gate, motion, manager,
                 )
                 continue
-                        # Confirm that intermediate waypoints were actually visited.
+            # Confirm that intermediate waypoints were actually visited.
             rebuilt = False
             while len(pending()) > 1:
                 w = pending()[0]

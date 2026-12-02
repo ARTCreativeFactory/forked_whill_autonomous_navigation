@@ -126,22 +126,3 @@ def verify_live_configuration(node, map_file, params_file):
         for key, value in expected.items():
             if not same(actual.get(key), value):
                 raise ValueError(f'Live {name}: {key}: {actual.get(key)!r} != {value!r}')
-
-
-def send_path(node, path, goal_checker_id):
-    """Bound the action acceptance wait. Caller must keep watchdog on hold."""
-    import rclpy
-    from nav2_msgs.action import FollowPath
-    client = node.follow_path_client  # Humble BasicNavigator action client
-    node.goal_handle = node.result_future = None
-    if not client.wait_for_server(timeout_sec=timing(node, 'follow_path_server_timeout_sec')):
-        raise RuntimeError('FollowPath action unavailable')
-    goal = FollowPath.Goal(path=path, controller_id='FollowPath', goal_checker_id=goal_checker_id)
-    future = client.send_goal_async(goal)
-    rclpy.spin_until_future_complete(node, future, timeout_sec=timing(node, 'follow_path_accept_timeout_sec'))
-    if not future.done():
-        raise RuntimeError('FollowPath acceptance timeout; keep robot stopped and reset Nav2 before retry')
-    node.goal_handle = future.result()
-    if node.goal_handle is None or not node.goal_handle.accepted:
-        raise RuntimeError('FollowPath goal rejected')
-    node.result_future = node.goal_handle.get_result_async()

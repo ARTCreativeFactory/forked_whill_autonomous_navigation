@@ -20,6 +20,7 @@ install(FILES
   scripts/map_geometry.py
   scripts/waypoint_route_core.py
   scripts/reference_path.py
+  scripts/navigation_client.py
   scripts/route_recovery.py
   scripts/route_velocity_command_client.py
   scripts/route_progress.py

@@ -20,8 +20,9 @@ import time
 import rclpy
 from rclpy.utilities import remove_ros_args
 from route_timing import declare_route_timing, timing
-from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
+from action_msgs.msg import GoalStatus
 from std_msgs.msg import String
+from navigation_client import RouteNavigator
 from rclpy.duration import Duration
 from rclpy.clock import Clock, ClockType
 from route_progress import RouteProgress
@@ -39,8 +40,6 @@ from robot_system_monitor.safety_client import SafetyClient
 from mission_execution import execute_mission
 from mission_route import protected
 from types import SimpleNamespace
-
-from nav2_msgs.msg import SpeedLimit
 
 
 class WaypointEventPublisher:
@@ -94,30 +93,6 @@ class WaypointEventPublisher:
             return event_acked and status_acked
         except Exception:
             return False
-
-class RouteSpeedPublisher:
-
-    def __init__(self, nav, initial_limit):
-        self.nav = nav
-        self.limit = float(initial_limit)
-        self.publisher = nav.create_publisher(
-            SpeedLimit, '/speed_limit', 10
-        )
-
-        # Periodically reapply the current speed limit
-        self.timer = nav.create_timer(0.1, self.publish)
-
-    def set_limit(self, value):
-        self.limit = float(value)
-        self.publish()
-
-    def publish(self):
-        msg = SpeedLimit()
-        msg.header.stamp = self.nav.get_clock().now().to_msg()
-        msg.percentage = False
-        msg.speed_limit = self.limit
-
-        self.publisher.publish(msg)
 
 def wait_for_gate(nav, gate, max_wait=None):
     if max_wait is None:
@@ -208,92 +183,41 @@ def wait_at_waypoint(nav, gate, motion, tf_buffer, waypoint, tolerance, events=N
     raise RuntimeError('ROS shutdown during waypoint wait')
 
 
-def cancel_and_confirm(nav, timeout=None):
-    """Request cancellation and wait for a terminal result within timeout."""
-    if timeout is None:
-        timeout = timing(nav, 'cancel_confirmation_timeout_sec')
-    goal_handle = getattr(nav, 'goal_handle', None)
-    result_future = getattr(nav, 'result_future', None)
-
-    if goal_handle is None or result_future is None:
-        return False
-
-    if result_future.done():
-        nav.isTaskComplete()
-        return True
-
-    deadline = time.monotonic() + timeout
-    try:
-        cancel_future = goal_handle.cancel_goal_async()
-    except Exception as error:
-        nav.get_logger().error(f'Cancel request failed: {error}')
-        return False
-
-    accepted = False
-    while rclpy.ok() and time.monotonic() < deadline:
-        remaining = max(0.0, deadline - time.monotonic())
-        rclpy.spin_once(nav, timeout_sec=min(0.1, remaining))
-
-        if result_future.done():
-            nav.isTaskComplete()
-            return True
-
-        if cancel_future.done():
-            try:
-                response = cancel_future.result()
-                accepted = bool(response and response.goals_canceling)
-            except Exception as error:
-                nav.get_logger().error(f'Cancel response failed: {error}')
-                return False
-            break
-
-    if not accepted:
-        return False
-
-    while rclpy.ok() and time.monotonic() < deadline:
-        remaining = max(0.0, deadline - time.monotonic())
-        rclpy.spin_once(nav, timeout_sec=min(0.1, remaining))
-
-        if result_future.done():
-            nav.isTaskComplete()
-            return True
-
-    return False
-
-
 def abort_motion(nav, watchdog):
     hold_confirmed = True
-    canceled = True
+    canceled = not nav.goal_uncertain
     if watchdog is not None:
         try:
             watchdog.close()
         except Exception as error:
             hold_confirmed = False
             nav.get_logger().error(
-                f'Watchdog hold request failed: {error}'
+                f'Stop hold request failed: {error}'
             )
         finally:
             watchdog.stop_updates()
-    future = getattr(nav, 'result_future', None)
-    if future is not None and not future.done():
+    if nav.result_future is not None:
         try:
-            canceled = cancel_and_confirm(nav)
+            canceled = nav.cancel_and_confirm()
         except Exception as error:
             canceled = False
             nav.get_logger().error(
                 f'Navigation cancellation failed: {error}'
             )
+    if nav.goal_uncertain:
+        nav.get_logger().error(
+            'Action state uncertain; keep motion inhibited and reset Nav2'
+        )
+        canceled = False
     return hold_confirmed and canceled
 
 
 def release_for_task(nav, gate, watchdog):
     require_healthy(gate, 'Health check failed before motion')
-    if watchdog is not None:
-        future = getattr(nav, 'result_future', None)
-        if future is None:
-            raise RuntimeError('Navigation task has no result future')
-        if not future.done():
-            watchdog.set_hold(False)
+    if nav.goal_uncertain or nav.result_future is None:
+        raise RuntimeError('Navigation task state unavailable')
+    if not nav.result_future.done():
+        watchdog.set_hold(False)
 
 
 class RouteSafetyGate:
@@ -320,7 +244,7 @@ def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=
     """Cancel the active goal and retain hold until a deliberate resume request."""
     from std_srvs.srv import Trigger
     watchdog.set_hold(True)
-    if not cancel_and_confirm(nav):
+    if not nav.cancel_and_confirm():
         raise RuntimeError('Safety pause: action cancellation not confirmed')
     motion.reset_stop_confirmation()
     events.set_phase('safe_hold')
@@ -371,31 +295,30 @@ def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=
         nav.destroy_service(service)
 
 
-def wait_nav_task(nav, gate, timeout, watchdog=None, *, allow_safety_pause=False, on_progress=None):
+def wait_nav_task(nav, gate, timeout, watchdog, *, allow_safety_pause=False, on_progress=None):
     started = time.monotonic()
     while rclpy.ok():
-        completed = nav.isTaskComplete()
+        completed = nav.task_complete()
         if allow_safety_pause:
-            safety_reasons = gate.safety.failure_reasons()
+            reasons = gate.safety.failure_reasons()
             if watchdog.safety_latched:
-                safety_reasons.append('watchdog: safety fault latched')
-            if safety_reasons:
-                raise SafetyPause('; '.join(safety_reasons))
+                reasons.append('Watchdog safety fault latched')
+            if reasons:
+                raise SafetyPause('; '.join(reasons))
         require_healthy(gate, 'Route health check failed during navigation')
         if on_progress is not None and not completed:
             on_progress()
         if completed:
-            if watchdog is not None:
-                watchdog.set_hold(True)
-            return (
-                'succeeded'
-                if nav.getResult() == TaskResult.SUCCEEDED
-                else 'failed'
-            )
+            watchdog.set_hold(True)
+            status = nav.result_status()
+            if status == GoalStatus.STATUS_SUCCEEDED:
+                return 'succeeded'
+            if status == GoalStatus.STATUS_ABORTED:
+                return 'failed'
+            raise RuntimeError('Navigation action unexpectedly canceled')
         if time.monotonic() - started > timeout:
-            if watchdog is not None:
-                watchdog.set_hold(True)
-            if not cancel_and_confirm(nav):
+            watchdog.set_hold(True)
+            if not nav.cancel_and_confirm():
                 raise RuntimeError('Goal timeout: cancellation not confirmed')
             return 'timeout'
     raise RuntimeError('ROS shutdown during navigation')
@@ -411,21 +334,25 @@ def normalized_angle(value):
     return (value + math.pi) % (2 * math.pi) - math.pi
 
 
-def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdog=None):
-    current = robot_yaw(tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec'))
+def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdog):
+    current = robot_yaw(
+        tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec'),
+    )
     delta = normalized_angle(target_yaw - current)
     if abs(delta) <= tolerance:
         return True
     require_healthy(gate, 'Health check failed before yaw alignment')
-    if not nav.spin(
-            spin_dist=delta, time_allowance=math.ceil(timeout)):
-        return False
+    nav.send_spin(
+        spin_dist=delta,
+        time_allowance=math.ceil(timeout),
+    )
     release_for_task(nav, gate, watchdog)
     if wait_nav_task(nav, gate, timeout, watchdog) != 'succeeded':
         return False
-    return abs(
-        normalized_angle(target_yaw - robot_yaw(tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec')))
-    ) <= tolerance
+    current = robot_yaw(
+        tf_buffer, timing(nav, 'yaw_tf_lookup_timeout_sec'),
+    )
+    return abs(normalized_angle(target_yaw - current)) <= tolerance
 
 
 def check_current_pose(guard, gate, motion, watchdog):
@@ -537,7 +464,7 @@ def main():
         if (w.speed_limit_mps is not None and w.speed_limit_mps > max_speed):
             raise RuntimeError(f'{w.id}: speed exceeds MPPI limit')
     rclpy.init()
-    nav = BasicNavigator(node_name='waypoint_route_runner')
+    nav = RouteNavigator(node_name='waypoint_route_runner')
     try:
         declare_route_timing(nav)
     except Exception:
@@ -551,23 +478,20 @@ def main():
     tf_buffer = Buffer()
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False)
     watchdog = None
-    speed_publisher = None
     motion = None
     results = [{'id': s['id'], 'status': 'skipped', 'reason': s['reason']} for s in skipped]
     preflight_skips = {entry['id']: entry for entry in results}
     try:
         if events is not None:
             events.publish_status()
-        nav.waitUntilNav2Active(
-            navigator='controller_server',
-            localizer='map_server',
-        )
+        nav.wait_until_active()
         verify_live_configuration(nav, map_file, params_file)
         wait_for_gate(nav, gate)
         watchdog = VelocityCommandClient(
             nav,
             initial_limit=args.initial_speed_limit,
             response_timeout=timing(nav, 'manager_response_timeout_sec'),
+            publish_nav2_limit=True,
         )
         watchdog.start()
         motion = RobotMotionMonitor(
@@ -576,10 +500,6 @@ def main():
             stable_time=timing(nav, 'stop_stable_time_sec')
         )
         gate = RouteSafetyGate(safety, motion, watchdog)
-        speed_publisher = RouteSpeedPublisher(
-            nav, args.initial_speed_limit,
-        )
-        speed_publisher.publish()
         events.progress.speed_limit = args.initial_speed_limit
         events.publish_status()
         wait_for_gate(nav, gate)
@@ -591,13 +511,16 @@ def main():
         safety.acknowledge()
         helpers = SimpleNamespace(
             wait_stopped=wait_stopped,
-            check_current_pose=check_current_pose, release_for_task=release_for_task,
-            wait_nav_task=wait_nav_task, wait_for_safety_resume=wait_for_safety_resume,
-            cancel_and_confirm=cancel_and_confirm, verify_control_point=verify_control_point,
-            wait_at_waypoint=wait_at_waypoint, ensure_heading=ensure_heading,
-            SafetyPause=SafetyPause, TaskResult=TaskResult,
+            check_current_pose=check_current_pose,
+            release_for_task=release_for_task,
+            wait_nav_task=wait_nav_task,
+            wait_for_safety_resume=wait_for_safety_resume,
+            verify_control_point=verify_control_point,
+            wait_at_waypoint=wait_at_waypoint,
+            ensure_heading=ensure_heading,
+            SafetyPause=SafetyPause,
         )
-        execute_mission(nav, gate, motion, watchdog, speed_publisher, events,
+        execute_mission(nav, gate, motion, watchdog, events,
                         connection_guard, filtered, args, controller_params,
                         results, preflight_skips, tf_buffer, helpers)
         events.set_phase('finalizing')

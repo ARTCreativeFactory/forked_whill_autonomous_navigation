@@ -23,16 +23,16 @@ def status(rows, seq=1, phase='waiting', mission_id='a'):
 
 
 class RouteStatusTests(unittest.TestCase):
-    def test_version2_and_large_route(self):
+    def test_version3_and_large_route(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             file = root/'route.yaml'
             rows = points() + [{'id': f'wp{i:03d}', 'x': float(i), 'y': 0.} for i in range(3, 468)]
-            data = {'version': 2, 'frame_id': 'map', 'map_yaml': str(root/'map.yaml'), 'waypoints': rows}
+            data = {'version': 3, 'frame_id': 'map', 'map_yaml': str(root/'map.yaml'), 'waypoints': rows}
             file.write_text(yaml.safe_dump(data))
             route = load_route(file, root/'map.yaml')
             self.assertEqual(len(route), 467)
-            self.assertEqual(route[0]['wait_time_sec'], 5.)
+            self.assertEqual(route[0]['wait_for_input'])
             self.assertEqual(route[0]['speed_limit_mps'], .15)
             self.assertEqual(route_fingerprint(rows), route_fingerprint(route))
             rows[0]['skippable'] = True
@@ -48,13 +48,13 @@ class RouteStatusTests(unittest.TestCase):
         self.assertEqual(mission['phase'], 'waiting')
         self.assertEqual(mission['current'], 'wp001')
         self.assertEqual(mission['next'], 'wp002')
-        self.assertEqual(mission['wait_remaining_sec'], 3.)
+        self.assertEqual(mission['wait_for_input'])
         self.assertEqual(mission['source'], 'live')
         self.assertFalse(monitor.route_status(status(rows, 9)))
         monitor.stamps['route_status'] = time.monotonic()-2
         mission = monitor.snapshot()['mission']
         self.assertEqual(mission['phase'], 'unknown')
-        self.assertIsNone(mission['wait_remaining_sec'])
+        self.assertIsNone(mission['wait_for_input'])
         self.assertIsNone(mission['current'])
 
     def test_mismatch_and_terminal(self):

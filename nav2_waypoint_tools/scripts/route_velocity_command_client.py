@@ -13,11 +13,17 @@ from rcl_interfaces.srv import SetParametersAtomically
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
+from rcl_interfaces.srv import SetParametersAtomically
+from nav2_msgs.msg import SpeedLimit
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+
 
 class VelocityCommandClient:
 
     def __init__(self, node, initial_limit,
-                 update_period=0.1, response_timeout=0.5):
+                 update_period=0.1, response_timeout=0.5,
+                 publish_nav2_limit=False):
 
         self.node = node
         self.session = uuid.uuid4().hex
@@ -25,6 +31,12 @@ class VelocityCommandClient:
 
         self.speed_limit = float(initial_limit)
         self.hold = True
+
+        self.speed_publisher = (
+            node.create_publisher(SpeedLimit, '/speed_limit', 10)
+            if publish_nav2_limit else None
+        )
+
         self.active = False
         self.updating = False
         self.fault = None
@@ -48,6 +60,15 @@ class VelocityCommandClient:
 
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.update_period = update_period
+
+    def publish_speed_limit(self):
+        if self.speed_publisher is None:
+            return
+        msg = SpeedLimit()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.percentage = False
+        msg.speed_limit = self.speed_limit
+        self.speed_publisher.publish(msg)
 
     def on_status(self, msg):
         try:
@@ -137,17 +158,15 @@ class VelocityCommandClient:
     def _tick(self):
         if not self.active or self.updating:
             return
-
         self._poll()
-
         if self.fault is not None:
             return
-
-        if self.pending is None:
-            try:
+        try:
+            self.publish_speed_limit()
+            if self.pending is None:
                 self._send()
-            except Exception as error:
-                self.fault = str(error)
+        except Exception as error:
+            self.fault = str(error)
 
     def assert_healthy(self):
         if self.fault is not None:
@@ -167,25 +186,24 @@ class VelocityCommandClient:
 
         self.active = True
         self.timer = self.node.create_timer(
-            self.update_period, self._tick, clock=self.clock,
+            self.update_period,
+            self._tick,
+            clock=self.clock,
         )
+        self.publish_speed_limit()
 
     def set_state(self, *, speed_limit=None, hold=None):
         if not self.active:
             raise RuntimeError('Watchdog session is not active')
-
         self.assert_healthy()
         self.updating = True
-
         try:
             self._wait_response()
-
             if speed_limit is not None:
                 value = float(speed_limit)
                 if not math.isfinite(value) or value <= 0.0:
                     raise ValueError('Invalid route speed limit')
                 self.speed_limit = value
-
             if hold is not None:
                 if type(hold) is not bool:
                     raise ValueError('hold must be boolean')
@@ -193,10 +211,10 @@ class VelocityCommandClient:
                     self.safety_latched = False
                     self.release_sequence = None if hold else self.sequence + 1
                 self.hold = hold
-
             self._send()
             self._wait_response()
-
+            if speed_limit is not None:
+                self.publish_speed_limit()
         finally:
             self.updating = False
 
