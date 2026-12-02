@@ -167,7 +167,7 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
             progress.advance(w)
 
         while True:
-            current = h.check_current_footprint(guard,gate,motion,manager)
+            current = h.check_current_pose(guard,gate,motion,manager)
             try:
                 observe()
             except MissedPoint as error:
@@ -224,7 +224,7 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                     continue
                 if pending()[0].id == w.id:
                     skip_missed(w)
-            current = h.check_current_footprint(guard,gate,motion,manager)
+            current = h.check_current_pose(guard,gate,motion,manager)
             h.verify_control_point(nav,tf_buffer,terminal,args.control_point_tolerance)
             if terminal.orientation_required:
                 events.set_phase('aligning',terminal.id)

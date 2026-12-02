@@ -29,7 +29,7 @@ import yaml
 from trajectory_waypoint_navigator import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
-from route_recovery import RouteRecovery, planar_transform
+from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
 from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
@@ -423,20 +423,10 @@ def ensure_heading(nav, tf_buffer, gate, target_yaw, tolerance, timeout, watchdo
     ) <= tolerance
 
 
-def check_current_footprint(guard, gate, motion, watchdog):
-    """Check the actual padded footprint without additional route clearance."""
+def check_current_pose(guard, gate, motion, watchdog):
+    """Verify confirmed stop and obtain a fresh robot pose."""
     guard.check_hold(gate, motion, watchdog)
-    local_grid, translation, map_yaw = guard.snapshot(gate, motion, watchdog)
     current = guard.current_pose()
-    local_pose = planar_transform(current, translation, map_yaw)
-    safe, reason = local_grid.clearance_check(
-        *local_pose, guard.footprint, 0.0, True
-    )
-    if not safe:
-        raise RuntimeError(
-            f'Current footprint unsafe in local costmap at '
-            f'({current[0]:.3f}, {current[1]:.3f}): {reason}'
-        )
     guard.check_hold(gate, motion, watchdog)
     return current
 
@@ -670,7 +660,7 @@ def main():
         safety.acknowledge()
         helpers = SimpleNamespace(
             make_pose=make_pose, wait_stopped=wait_stopped,
-            check_current_footprint=check_current_footprint, release_for_task=release_for_task,
+            check_current_pose=check_current_pose, release_for_task=release_for_task,
             wait_nav_task=wait_nav_task, wait_for_safety_resume=wait_for_safety_resume,
             cancel_and_confirm=cancel_and_confirm, verify_control_point=verify_control_point,
             wait_at_waypoint=wait_at_waypoint, ensure_heading=ensure_heading,
