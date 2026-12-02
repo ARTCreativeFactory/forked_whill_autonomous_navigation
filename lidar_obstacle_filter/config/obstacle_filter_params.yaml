@@ -2,19 +2,13 @@ ouster_obstacle_filter:
   ros__parameters:
     marking_min_z: -0.70
     marking_max_z: 0.10
-    clearing_min_z: -1.00
-    clearing_max_z: 0.30
     min_range: 0.10
     marking_max_range: 8.0
-    clearing_max_range: 10.0
-    azimuth_bin_deg: 0.5
 
 urg_front_obstacle_filter:
   ros__parameters:
     marking_min_range: 0.05
     marking_max_range: 4.0
-    clearing_max_range: 4.0
-    clear_on_inf: true
 
 urg_side_obstacle_filter:
   ros__parameters:
@@ -23,8 +17,6 @@ urg_side_obstacle_filter:
     obstacle_min_height: 0.05
     obstacle_max_height: 0.40
     min_cluster_points: 2
-    clearing_min_height: -0.05
-    clearing_max_height: 0.05
     sensor_timeout_sec: 0.6
     tf_timeout_sec: 0.2
     max_scan_range: 1.6

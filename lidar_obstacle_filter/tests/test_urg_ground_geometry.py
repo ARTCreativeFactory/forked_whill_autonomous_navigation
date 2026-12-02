@@ -33,87 +33,74 @@ class UrgNearFieldTests(unittest.TestCase):
     def test_flat_floor(self):
         x = np.linspace(0, 1.2, 121)
         ids, pts = self.cloud(x, np.zeros_like(x))
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        np.testing.assert_array_equal(clearing, pts)
 
     def test_ramp_fixed_height_detects_as_obstacle(self):
         ids, pts = self.cloud([0, 0.2, 0.4, 0.6, 0.8, 1.0],
                               [0, 0.02, 0.04, 0.06, 0.08, 0.10])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         np.testing.assert_array_equal(obs, pts[3:])
-        np.testing.assert_array_equal(clearing, pts)
 
-    def test_obstacle_and_clearing(self):
+    def test_obstacles_are_separated_from_floor(self):
         ids, pts = self.cloud([0.60, 0.61, 0.62, 0.63], [0, 0.03, 0.10, 0.10])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         np.testing.assert_array_equal(obs, pts[2:])
-        np.testing.assert_array_equal(clearing, pts)
 
     def test_single_obstacle_point_rejected(self):
         ids, pts = self.cloud([0.60, 0.61, 0.62], [0, 0.10, 0])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        np.testing.assert_array_equal(clearing, pts[[0, 2]])
 
     def test_near_field_boundaries(self):
-        ids, pts = self.cloud([-0.051, -0.05, 1.20, 1.201], [0, 0, 0, 0])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
-        self.assertEqual(obs.shape, (0, 3))
-        np.testing.assert_array_equal(clearing, pts[1:3])
+        ids, pts = self.cloud([-0.051, -0.05, 1.20, 1.201], [0.1, 0.1, 0.1, 0.1])
+        obs = classify_near_field(ids, pts, self.cfg)
+        np.testing.assert_array_equal(obs, pts[1:3])
 
     def test_detects_obstacles_without_any_floor(self):
         ids, pts = self.cloud([0.6, 0.61, 0.62], [0.08, 0.08, 0.08])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         np.testing.assert_array_equal(obs, pts)
-        np.testing.assert_array_equal(clearing, pts)
 
     def test_continues_after_floor_disappears(self):
         x = [0.2, 0.3, 0.6, 0.7]
         for z, expected_start in (([0, 0, 0.1, 0.1], 2), ([0.1] * 4, 0)):
             with self.subTest(z=z):
                 ids, pts = self.cloud(x, z)
-                obs, clearing = classify_near_field(ids, pts, self.cfg)
+                obs = classify_near_field(ids, pts, self.cfg)
                 np.testing.assert_array_equal(obs, pts[expected_start:])
-                np.testing.assert_array_equal(clearing, pts)
 
-    def test_does_not_clear_unclassified_returns(self):
+    def test_out_of_height_returns_are_not_obstacles(self):
         ids, pts = self.cloud([0.6, 0.61, 0.62, 0.63], [-0.1, -0.06, 0.5, 0.6])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        self.assertEqual(clearing.shape, (0, 3))
 
     def test_requires_adjacent_original_obstacle_beams(self):
         ids, pts = self.cloud([0.6, 0.61], [0.1, 0.1], indices=[10, 12])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        self.assertEqual(clearing.shape, (0, 3))
 
-    def test_three_centimeter_floor_offset_still_clears(self):
+    def test_three_centimeter_floor_offset_is_not_obstacle(self):
         for height in (-0.03, 0.03):
             with self.subTest(height=height):
                 ids, pts = self.cloud([0.8, 0.81], [height, height])
-                obs, clearing = classify_near_field(ids, pts, self.cfg)
+                obs = classify_near_field(ids, pts, self.cfg)
                 self.assertEqual(obs.shape, (0, 3))
-                np.testing.assert_array_equal(clearing, pts)
 
     def test_height_boundaries(self):
         # Paired beams ensure the cluster rule does not hide height-boundary errors.
-        cases = [(-0.050001, False, False), (-0.05, False, True),
-                 (0.049999, False, True), (0.05, True, True),
-                 (0.40, True, True), (0.400001, False, False)]
-        for height, marked, cleared in cases:
+        cases = [(0.049999, False), (0.05, True),
+                 (0.40, True), (0.400001, False)]
+        for height, marked in cases:
             with self.subTest(height=height):
                 ids, pts = self.cloud([0.6, 0.61], [height, height])
-                obs, clearing = classify_near_field(ids, pts, self.cfg)
+                obs = classify_near_field(ids, pts, self.cfg)
                 np.testing.assert_array_equal(obs, pts if marked else pts[:0])
-                np.testing.assert_array_equal(clearing, pts if cleared else pts[:0])
 
-    def test_clearing_upper_bound_excludes_unconfirmed_obstacle(self):
+    def test_single_point_at_minimum_height_is_rejected(self):
         ids, pts = self.cloud([0.6], [0.05])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        self.assertEqual(clearing.shape, (0, 3))
 
     def test_rejects_empty_or_outside_region_observations(self):
         for x, z in (([], []), ([1.3, 1.4], [0.1, 0.1])):
@@ -121,11 +108,10 @@ class UrgNearFieldTests(unittest.TestCase):
                 ids, pts = self.cloud(x, z)
                 self.assertIsNone(classify_near_field(ids, pts, self.cfg))
 
-    def test_down_step_not_cleared(self):
+    def test_down_step_is_not_marked_as_obstacle(self):
         ids, pts = self.cloud([0.2, 0.3, 0.6, 0.7], [0, 0, -0.10, -0.10])
-        obs, clearing = classify_near_field(ids, pts, self.cfg)
+        obs = classify_near_field(ids, pts, self.cfg)
         self.assertEqual(obs.shape, (0, 3))
-        np.testing.assert_array_equal(clearing, pts[:2])
 
 
 if __name__ == '__main__':

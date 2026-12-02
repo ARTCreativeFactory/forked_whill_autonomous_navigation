@@ -5,7 +5,6 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-import numpy as np
 import yaml
 from diagnostic_msgs.msg import DiagnosticStatus
 from geometry_msgs.msg import TransformStamped
@@ -36,7 +35,7 @@ class FixedHeightScanTests(unittest.TestCase):
             tf_timeout=params['tf_timeout_sec'], max_scan_range=params['max_scan_range'],
             sensor_timeout=params['sensor_timeout_sec'],
             tf_buffer=Mock(),
-            clearing_pubs={'left': 'clearing'}, obstacle_pubs={'left': 'obstacles'},
+            obstacle_pubs={'left': 'obstacles'},
             last_valid={'left': None, 'right': None},
             last_message={'left': 'waiting for scan', 'right': 'waiting for scan'},
             publish_cloud=lambda pub, stamp, points: self.published.update({pub: points}),
@@ -57,26 +56,23 @@ class FixedHeightScanTests(unittest.TestCase):
 
     def test_obstacle_only_scan_updates_cloud_and_health_then_times_out(self):
         self.process(10.0)
-        self.assertEqual(set(self.published), {'obstacles', 'clearing'})
+        self.assertEqual(set(self.published), {'obstacles'})
         self.assertEqual(len(self.published['obstacles']), 2)
-        np.testing.assert_array_equal(self.published['clearing'], self.published['obstacles'])
         self.assertEqual(self.node.last_valid['left'], 10.0)
         self.assertEqual(self.diagnostic(10.1).level, DiagnosticStatus.OK)
         self.assertEqual(self.diagnostic(10.7).level, DiagnosticStatus.ERROR)
 
-    def test_removed_obstacle_replaced_by_low_return_clearing(self):
+    def test_floor_only_scan_publishes_empty_obstacles_and_refreshes_health(self):
         self.process(10.0)
         self.assertEqual(len(self.published['obstacles']), 2)
         self.node.tf_buffer.lookup_transform.return_value.transform.translation.z = 0.03
         self.published.clear()
         self.process(10.1)
-        self.assertEqual(set(self.published), {'obstacles', 'clearing'})
+        self.assertEqual(set(self.published), {'obstacles'})
         self.assertEqual(self.published['obstacles'].shape, (0, 3))
-        self.assertEqual(len(self.published['clearing']), 2)
-        np.testing.assert_allclose(self.published['clearing'][:, 2], 0.03)
         status = self.diagnostic(10.2)
         self.assertEqual(status.level, DiagnosticStatus.OK)
-        self.assertEqual(status.message, 'obstacles=0 clearing=2')
+        self.assertEqual(status.message, 'obstacles=0')
         self.assertEqual([(v.key, v.value) for v in status.values], [('fresh', 'true')])
 
     def test_tf_failure_does_not_refresh_cloud_or_health(self):
@@ -94,10 +90,10 @@ class FixedHeightScanTests(unittest.TestCase):
         self.assertIsNone(self.node.last_valid['left'])
         self.assertEqual(self.diagnostic(10.0).level, DiagnosticStatus.ERROR)
 
-    def test_unclassified_scan_updates_health_without_clearing_unknown_space(self):
+    def test_out_of_height_scan_publishes_empty_obstacles_and_refreshes_health(self):
         self.node.tf_buffer.lookup_transform.return_value.transform.translation.z = 0.6
         self.process(10.0)
-        self.assertEqual(set(self.published), {'obstacles', 'clearing'})
+        self.assertEqual(set(self.published), {'obstacles'})
         for cloud in self.published.values():
             self.assertEqual(cloud.shape, (0, 3))
         self.assertEqual(self.node.last_valid['left'], 10.0)

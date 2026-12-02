@@ -6,7 +6,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 
-from ouster_filter_core import OusterConfig, split_points
+from ouster_filter_core import OusterConfig, extract_obstacles
 
 
 class OusterObstacleFilter(Node):
@@ -21,10 +21,8 @@ class OusterObstacleFilter(Node):
         self.cfg = OusterConfig(**values)
 
         if not (
-            0 < self.cfg.min_range < self.cfg.marking_max_range <= self.cfg.clearing_max_range
-            and self.cfg.clearing_min_z <= self.cfg.marking_min_z
-            <= self.cfg.marking_max_z <= self.cfg.clearing_max_z
-            and self.cfg.azimuth_bin_deg > 0
+            0 < self.cfg.min_range < self.cfg.marking_max_range
+            and self.cfg.marking_min_z <= self.cfg.marking_max_z
         ):
             raise ValueError('Invalid Ouster filter parameters')
 
@@ -36,8 +34,6 @@ class OusterObstacleFilter(Node):
 
         self.marking_pub = self.create_publisher(
             PointCloud2, '/ouster/obstacles', sensor_qos)
-        self.clearing_pub = self.create_publisher(
-            PointCloud2, '/ouster/clearing', sensor_qos)
         self.subscription = self.create_subscription(
             PointCloud2, '/ouster/points', self.process_cloud, sensor_qos)
 
@@ -54,12 +50,10 @@ class OusterObstacleFilter(Node):
                 (data['x'], data['y'], data['z'])
             ).astype(np.float32, copy=False)
 
-            obstacles, clearing = split_points(xyz, self.cfg)
-
+            obstacles = extract_obstacles(xyz, self.cfg)
             self.marking_pub.publish(
                 point_cloud2.create_cloud_xyz32(msg.header, obstacles))
-            self.clearing_pub.publish(
-                point_cloud2.create_cloud_xyz32(msg.header, clearing))
+
         except (ValueError, AssertionError, TypeError) as error:
             self.get_logger().error(f'Point cloud processing failed: {error}')
 
