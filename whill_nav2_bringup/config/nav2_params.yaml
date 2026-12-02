@@ -190,62 +190,56 @@ local_costmap:
           filter: "none"
 
       urg_left_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        footprint_clearing_enabled: true
+        voxel_decay: 2.0
+        decay_model: 0
+        voxel_size: 0.05
+        mark_threshold: 0
+        track_unknown_space: false
+        update_footprint_enabled: true
         combination_method: 1
-        min_obstacle_height: -100.0
-        max_obstacle_height: 100.0
-        observation_sources: urg_left_marking urg_left_clearing
+        transform_tolerance: 0.5
+        mapping_mode: false
+        publish_voxel_map: false
+        observation_sources: urg_left_marking
         urg_left_marking:
           topic: /urg_left/obstacles
           data_type: "PointCloud2"
           sensor_frame: laser_left
           marking: true
           clearing: false
+          obstacle_range: 1.0
           expected_update_rate: 0.5
-          min_obstacle_height: -100.0
-          max_obstacle_height: 100.0
-        urg_left_clearing:
-          topic: /urg_left/clearing
-          data_type: "PointCloud2"
-          sensor_frame: laser_left
-          marking: false
-          clearing: true
-          expected_update_rate: 0.5
-          raytrace_min_range: 0.0
-          raytrace_max_range: 1.6
-          min_obstacle_height: -100.0
-          max_obstacle_height: 100.0
+          observation_persistence: 0.0
+          clear_after_reading: true
+          filter: "none"
 
       urg_right_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        footprint_clearing_enabled: true
+        voxel_decay: 2.0
+        decay_model: 0
+        voxel_size: 0.05
+        mark_threshold: 0
+        track_unknown_space: false
+        update_footprint_enabled: true
         combination_method: 1
-        min_obstacle_height: -100.0
-        max_obstacle_height: 100.0
-        observation_sources: urg_right_marking urg_right_clearing
+        transform_tolerance: 0.5
+        mapping_mode: false
+        publish_voxel_map: false
+        observation_sources: urg_right_marking
         urg_right_marking:
           topic: /urg_right/obstacles
           data_type: "PointCloud2"
           sensor_frame: laser_right
           marking: true
           clearing: false
+          obstacle_range: 1.0
           expected_update_rate: 0.5
-          min_obstacle_height: -100.0
-          max_obstacle_height: 100.0
-        urg_right_clearing:
-          topic: /urg_right/clearing
-          data_type: "PointCloud2"
-          sensor_frame: laser_right
-          marking: false
-          clearing: true
-          expected_update_rate: 0.5
-          raytrace_min_range: 0.0
-          raytrace_max_range: 1.6
-          min_obstacle_height: -100.0
-          max_obstacle_height: 100.0
+          observation_persistence: 0.0
+          clear_after_reading: true
+          filter: "none"
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
