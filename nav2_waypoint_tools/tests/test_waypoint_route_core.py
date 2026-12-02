@@ -66,24 +66,24 @@ class RouteTests(unittest.TestCase):
     def test_waypoint_attributes(self):
         route = self.make_route()
         id = route.waypoints[0].id
-        route.update(id, skippable=False, wait_time_sec=5.0,
+        route.update(id, skippable=False, wait_for_input=True,
                      speed_limit_mps=0.10, description='Intersection')
         w = route.waypoints[0]
-        self.assertEqual(w.wait_time_sec, 5.0)
+        self.assertIs(w.wait_for_input, True)
         self.assertEqual(w.speed_limit_mps, 0.10)
         self.assertEqual(w.description, 'Intersection')
 
         with self.assertRaises(ValueError):
             route.update(id, skippable=True)
         with self.assertRaises(ValueError):
-            route.update(id, wait_time_sec=-1.0)
+            route.update(id, wait_for_input=1)
         with self.assertRaises(ValueError):
             route.update(id, speed_limit_mps=0.0)
 
     def test_attribute_persistence(self):
         route = self.make_route()
         route.update(route.waypoints[0].id, skippable=False,
-                     wait_time_sec=5.0, speed_limit_mps=0.10,
+                     wait_for_input=True, speed_limit_mps=0.10,
                      description='Intersection')
         with tempfile.TemporaryDirectory() as tmp:
             file = pathlib.Path(tmp) / 'route.yaml'
@@ -102,7 +102,7 @@ class RouteTests(unittest.TestCase):
         }
         route = from_dict(data, '/tmp/map.yaml')
         w = route.waypoints[0]
-        self.assertEqual(w.wait_time_sec, 0.0)
+        self.assertIs(w.wait_for_input, False)
         self.assertIsNone(w.speed_limit_mps)
         self.assertEqual(w.description, '')
 

@@ -49,20 +49,3 @@ ros2 launch whill_nav2_bringup visualization.launch.py
 ```bash
 ros2 launch whill_bringup whill_launch.py
 ```
-
-## Waypoint Navigation
-
-```bash
-python3 scripts/trajectory_waypoint_navigator.py \
-  --trajectory < Odometry CSV File > \
-  --map-yaml < 2D Map YAML File > \
-  --nav2-params config/nav2_params.yaml \
-  --start-index 150 \
-  --end-index 350 \
-  --waypoint-spacing 0.80 \
-  --corner-angle-deg 15.0 \
-  --clearance 0.45 \
-  --plan-preview
-```
-
-安全確認後，`--execute`を指定すると，実走行を開始する．

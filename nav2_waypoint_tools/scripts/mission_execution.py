@@ -186,7 +186,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     raise RuntimeError(f'{terminal.id}: recovery pose too far from remaining reference')
                 path = make_path(nav,reference)
                 segment_pub.publish(path)
-                nav.send_path(nav,path,checker)
+                nav.send_path(path,checker)
                 h.release_for_task(nav,gate,manager)
                 try:
                     outcome = h.wait_nav_task(nav,gate,args.max_goal_time,manager,

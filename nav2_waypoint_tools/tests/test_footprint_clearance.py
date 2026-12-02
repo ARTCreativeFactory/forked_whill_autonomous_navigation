@@ -15,6 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from map_geometry import GridMap, load_footprint, validate_footprint
 
 FOOTPRINT = ((0.8, 0.3), (0.8, -0.3), (-0.3, -0.3), (-0.3, 0.3))
 
@@ -27,7 +28,7 @@ def make_map(cells=()):
         col = math.floor(x / resolution)
         row = height - 1 - math.floor(y / resolution)
         pixels[row * width + col] = value
-    return nav.GridMap(
+    return GridMap(
         Path("test.yaml"), Path("test.pgm"), width, height, resolution,
         0.0, 0.0, 0.0, 0.65, 0.25, False, bytes(pixels),
     )
@@ -107,7 +108,7 @@ class FootprintConfigTests(unittest.TestCase):
             path.write_text(yaml.safe_dump({
                 "local_costmap": {"local_costmap": {"ros__parameters": params}}
             }))
-            return nav.load_footprint(path)
+            return load_footprint(path)
 
     def test_string_footprint_and_humble_default_padding(self):
         footprint = self.load_config(str([list(p) for p in FOOTPRINT]))
@@ -119,8 +120,8 @@ class FootprintConfigTests(unittest.TestCase):
         self.assertEqual(self.load_config(FOOTPRINT, padding=0.1)[0], (0.9, 0.4))
 
     def test_clockwise_and_counterclockwise_are_supported(self):
-        self.assertEqual(nav.validate_footprint(FOOTPRINT), FOOTPRINT)
-        self.assertEqual(nav.validate_footprint(FOOTPRINT[::-1]), FOOTPRINT[::-1])
+        self.assertEqual(validate_footprint(FOOTPRINT), FOOTPRINT)
+        self.assertEqual(validate_footprint(FOOTPRINT[::-1]), FOOTPRINT[::-1])
 
     def test_malformed_or_nonconvex_footprints_are_rejected(self):
         invalid = [
@@ -139,7 +140,7 @@ class FootprintConfigTests(unittest.TestCase):
                 self.load_config(FOOTPRINT, padding)
 
     def test_repository_footprint_can_be_loaded(self):
-        footprint = nav.load_footprint(
+        footprint = load_footprint(
             ROOT.parent / "whill_nav2_bringup/config/nav2_params.yaml"
         )
         self.assertEqual(len(footprint), 4)

@@ -32,7 +32,7 @@ class RouteStatusTests(unittest.TestCase):
             file.write_text(yaml.safe_dump(data))
             route = load_route(file, root/'map.yaml')
             self.assertEqual(len(route), 467)
-            self.assertEqual(route[0]['wait_for_input'])
+            self.assertIs(route[0]['wait_for_input'], True)
             self.assertEqual(route[0]['speed_limit_mps'], .15)
             self.assertEqual(route_fingerprint(rows), route_fingerprint(route))
             rows[0]['skippable'] = True
@@ -48,7 +48,7 @@ class RouteStatusTests(unittest.TestCase):
         self.assertEqual(mission['phase'], 'waiting')
         self.assertEqual(mission['current'], 'wp001')
         self.assertEqual(mission['next'], 'wp002')
-        self.assertEqual(mission['wait_for_input'])
+        self.assertIs(mission['wait_for_input'], True)
         self.assertEqual(mission['source'], 'live')
         self.assertFalse(monitor.route_status(status(rows, 9)))
         monitor.stamps['route_status'] = time.monotonic()-2

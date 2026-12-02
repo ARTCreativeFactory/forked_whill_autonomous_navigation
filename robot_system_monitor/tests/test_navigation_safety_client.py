@@ -30,7 +30,8 @@ class SafetyClientTests(unittest.TestCase):
 
     def status(self, seq=1, generation=1, epoch='a', healthy=True, stamp=None, mode='ekf', state=None):
         stamp = self.node.ns if stamp is None else stamp
-        status = DiagnosticStatus(name=STATUS, level=0 if healthy else 2,
+        status = DiagnosticStatus(name=STATUS,
+            level=DiagnosticStatus.OK if healthy else DiagnosticStatus.ERROR,
             message='ok' if healthy else 'obstacle stale', values=[KeyValue(key=k, value=str(v)) for k, v in {
                 'epoch': epoch, 'fault_generation': generation, 'sequence': seq,
                 'localization_mode': mode, 'ekf_3d': 'true',
