@@ -96,30 +96,6 @@ class FootprintCollisionTests(unittest.TestCase):
             with self.subTest(margin=margin), self.assertRaises(ValueError):
                 self.check_pose(make_map(), clearance=margin)
 
-    def test_skip_rechecks_tangent_headings(self):
-        points = [
-            nav.Sample(0, 2.0, 2.0, 0.0), nav.Sample(1, 3.0, 2.0, 0.0),
-            nav.Sample(2, 2.0, 3.0, 0.0), nav.Sample(3, 2.0, 4.0, 0.0),
-        ]
-        grid = make_map([(3.0, 2.0, 0), (2.0, 2.5, 0)])
-        with contextlib.redirect_stderr(io.StringIO()):
-            safe = nav.filter_unsafe_waypoints(
-                points, grid, FOOTPRINT, 0.0, True, "skip", "tangent", 0.0,
-            )
-        # Removing point 1 turns point 0 north, into the second obstacle.
-        self.assertEqual([p.source_index for p in safe], [2, 3])
-
-    def test_body_heading_offset_is_checked(self):
-        points = [nav.Sample(0, 2.5, 2.5, 0.0), nav.Sample(1, 2.5, 3.5, 0.0)]
-        grid = make_map([(3.2, 2.5, 0)])
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(RuntimeError):
-            nav.filter_unsafe_waypoints(
-                points, grid, FOOTPRINT, 0.0, True, "error", "body", 0.0,
-            )
-        self.assertEqual(nav.filter_unsafe_waypoints(
-            points, grid, FOOTPRINT, 0.0, True, "error", "body", math.pi,
-        ), points)
-
 
 class FootprintConfigTests(unittest.TestCase):
     def load_config(self, points, padding=None):

@@ -1,105 +1,80 @@
-"""Continuous mission execution using the existing Runner safety primitives."""
 import math
 import time
 from types import SimpleNamespace
 
-from mission_route import Progress, MissedPoint, sections, protected, effective_limit, distance, append_path
+from mission_route import Progress, MissedPoint, sections, protected, effective_limit, distance
 from saved_global_route import make_path, verify_static_path, send_path
 from waypoint_route_core import route_heading
 from route_timing import timing
 from robot_system_monitor.health import require_healthy
 
 
-def pose_tuple(pose):
-    p,q = pose.pose.position,pose.pose.orientation
-    values = (p.x,p.y,q.x,q.y,q.z,q.w)
-    if not all(math.isfinite(v) for v in values) or abs(math.hypot(q.x,q.y,q.z,q.w)-1.0) > 0.02:
-        raise RuntimeError('Invalid planned pose')
-    return p.x,p.y,math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z))
-
-
-def initial_reference(current, target):
-    # Explicit live pose, no planner calls in saved mode. Static screening follows.
+def reference_segment(start, target, resolution=0.10):
     x,y,yaw = current
     tx,ty,tyaw = target
-    d = distance(current,target)
-    if d <= 1e-9:
-        return [current] if current == target else [current,target]
-    count = max(1,math.ceil(d/0.05))
+    if not math.isfinite(resolution) or resolution <= 0.0:
+        raise ValueError('Invalid reference resolution')
+    dx, dy = tx - x, ty - y
+    length = math.hypot(dx, dy)
+    if length <= 1e-9:
+        return [start] if start == target else [start, target]
+    count = max(1, math.ceil(length / resolution))
     if count > 20000:
-        raise RuntimeError('Initial connection too long')
-    heading = math.atan2(ty-y,tx-x)
-    return [current]+[(x+(tx-x)*i/count,y+(ty-y)*i/count,heading) for i in range(1,count)]+[target]
+        raise RuntimeError('Reference segment too long')
+    heading = math.atan2(dy, dx)
+    points = [start]
+    for i in range(1, count):
+        t = i / count
+        points.append((x + dx*t, y + dy*t, heading))
+    points.append(target)
+    return points
 
 
-def plan_mission(nav, guard, gate, motion, manager, filtered, saved, args, make_pose):
-    guard.check_hold(gate,motion,manager)
+def build_mission(nav, guard, gate, motion, manager, route, args):
+    guard.check_hold(gate, motion, manager)
     current = guard.current_pose()
-    waypoints, segments, skipped = [], {}, []
-    for i,w in enumerate(filtered.waypoints):
-        if saved is not None:
-            if i == 0:
-                first = next(iter(saved.values()))[0]
-                points = initial_reference(current,first)
-            else:
-                points = saved[w.id]
-        else:
-            target = make_pose(nav,w,route_heading(filtered,i))
-            start = make_pose(nav,SimpleNamespace(x=current[0],y=current[1]),current[2])
-            if distance(current,(w.x,w.y)) <= 1e-6:
-                points = [current]
-            else:
-                plan = nav.getPath(start,target,planner_id='GridBased',use_start=True)
-                guard.check_hold(gate,motion,manager)
-                points = [] if plan is None else [pose_tuple(p) for p in plan.poses]
-                if points and (plan.header.frame_id != 'map' or distance(points[0],current) > 0.05
-                               or distance(points[-1],(w.x,w.y)) > 0.10):
-                    raise RuntimeError(f'{w.id}: planned endpoints/frame invalid')
-                if points:
-                    # Preserve actual starting pose, then validate the connector with the full plan.
-                    points = initial_reference(current,points[0]) + points[1:]
-            if not points:
-                if protected(w):
-                    raise RuntimeError(f'{w.id}: no startup plan to protected waypoint')
-                skipped.append(w)
-                continue
-        segments[w.id] = points
-        waypoints.append(w)
-        current = points[-1]
-    if not waypoints or waypoints[-1].id != filtered.waypoints[-1].id:
-        raise RuntimeError('Final waypoint missing')
-    # Existing saved-path screening also checks swept poses between segments.
+    segments = {}
+    for i, waypoint in enumerate(route.waypoints):
+        target = (
+            waypoint.x,
+            waypoint.y,
+            route_heading(route, i),
+        )
+        segments[waypoint.id] = reference_segment(
+            current, target, args.path_resolution,
+        )
+        current = target
+        guard.spin(gate, motion, manager)
     last_spin = time.monotonic()
 
     def tick():
         nonlocal last_spin
-        if time.monotonic()-last_spin >= 0.05:
-            guard.spin(gate,motion,manager)
+        if time.monotonic() - last_spin >= 0.05:
+            guard.spin(gate, motion, manager)
             last_spin = time.monotonic()
 
-    #verify_static_path(segments,guard.static_grid,guard.footprint,0.0,on_sample=tick)
-    guard.check_hold(gate,motion,manager)
-    return sections(waypoints,segments), skipped
+    verify_static_path(
+        segments, guard.static_grid, guard.footprint,
+        0.0, on_sample=tick,
+    )
+    guard.check_hold(gate, motion, manager)
+    return sections(route.waypoints, segments)
 
 
 def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filtered,
-                    saved, args, controller_params, results, preflight_skips,
+                    args, controller_params, results, preflight_skips,
                     tf_buffer, helpers):
     h = helpers
     checker = controller_params['goal_checker_plugins'][0]
     goal_tol = float(controller_params[checker]['xy_goal_tolerance'])
-    mission, skipped = plan_mission(nav,guard,gate,motion,manager,filtered,saved,args,h.make_pose)
-    for w in skipped:
-        entry = {'id':w.id,'status':'skipped','reason':'startup_planner'}
-        results.append(entry)
-        preflight_skips[w.id] = entry
+    mission = build_mission(nav, guard, gate, motion, manager, filtered, args)
     from nav_msgs.msg import Path as NavPath
     from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
     qos = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
     route_pub = nav.create_publisher(NavPath,'/saved_global_route',qos)
     segment_pub = nav.create_publisher(NavPath,'/saved_global_segment',qos)
     route_pub.publish(make_path(nav,[p for section in mission for p in section.points]))
-    print(f'Continuous mission: {len(mission)} FollowPath sections; no periodic global replanning',flush=True)
+    print(f'Continuous mission: {len(mission)} FollowPath sections; waypoint reference path only', flush=True)
     events.send('started')
     for entry in preflight_skips.values():
         events.send('skipped',entry['id'],entry['reason'])

@@ -4,6 +4,10 @@
 Ordered intermediate visits; stop/yaw/final points terminate FollowPath.
 No forced motion on load.
 """
+import os
+import select
+import termios
+import tty
 import argparse
 import json
 import uuid
@@ -27,8 +31,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
 
 from map_geometry import load_grid_map, load_footprint
-from waypoint_route_core import load_route, route_heading, filter_unsafe_route
-from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
+from waypoint_route_core import load_route, filter_unsafe_route
+from saved_global_route import verify_live_configuration
 from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
 from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
@@ -183,23 +187,39 @@ def verify_control_point(nav, tf_buffer, waypoint, tolerance):
 
 
 def wait_at_waypoint(nav, gate, motion, tf_buffer, waypoint, tolerance, events=None):
-    deadline = time.monotonic() + waypoint.wait_time_sec
+    if not sys.stdin.isatty():
+        raise RuntimeError('Waypoint wait requires an interactive terminal')
+    fd = sys.stdin.fileno()
+    original_settings = termios.tcgetattr(fd)
     if events is not None:
-        events.set_phase('waiting', waypoint.id, wait_deadline=deadline)
-
-    while rclpy.ok():
-        rclpy.spin_once(nav, timeout_sec=0.05)
-
-        require_healthy(gate, 'Health check failed during waypoint wait')
-
-        if not motion.stopped():
-            raise RuntimeError('Robot moved during waypoint wait')
-
-        verify_control_point(nav, tf_buffer, waypoint, tolerance)
-
-        if time.monotonic() >= deadline:
-            return
-
+        events.set_phase('waiting', waypoint.id)
+    print(
+        f'{waypoint.id}: Waiting for key [g] to continue',
+        flush=True,
+    )
+    try:
+        tty.setcbreak(fd)
+        termios.tcflush(fd, termios.TCIFLUSH)
+        while rclpy.ok():
+            rclpy.spin_once(nav, timeout_sec=0.05)
+            require_healthy(gate, 'Health check failed during waypoint wait')
+            if not gate.watchdog.hold or not motion.stopped():
+                raise RuntimeError('Robot stop not maintained during waypoint wait')
+            if not gate.safety.normal() or gate.watchdog.safety_latched:
+                raise RuntimeError('Safety fault during waypoint wait')
+            verify_control_point(nav, tf_buffer, waypoint, tolerance)
+            readable, _, _ = select.select([fd], [], [], 0.0)
+            if not readable:
+                continue
+            key = os.read(fd, 1)
+            if not key:
+                raise RuntimeError('Operator terminal disconnected')
+            if key == b'g':
+                require_healthy(gate, 'Health check failed before resume')
+                print(f'{waypoint.id}: Resume requested', flush=True)
+                return
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, original_settings)
     raise RuntimeError('ROS shutdown during waypoint wait')
 
 
@@ -447,9 +467,7 @@ def parse_args():
     parser.add_argument('--map-yaml', type=Path, required=True, help='Static occupancy map YAML')
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
-    parser.add_argument('--plan-preview', action='store_true', help='Ask Nav2 Planner for each segment, no motion')
-    parser.add_argument('--global-route-dir', type=Path, help='Complete evaluated route directory (report.yaml, path.csv)')
-    parser.add_argument('--start-yaw-tolerance-deg', type=float, default=45.0, help='Deprecated; no initial heading restriction')
+    parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
     parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
     parser.add_argument('--recovery-wait', type=float, default=5.0, help='Wait between obstacle checks [s]')
     parser.add_argument('--recovery-attempts', type=int, default=2, help='Maximum recovery attempts per target')
@@ -467,6 +485,8 @@ def parse_args():
     parser.add_argument('--localization-mode', choices=['slam', 'ekf'], default='slam', help='Localization method used by bringup')
     parser.add_argument('--ekf-3d', action='store_true', help='Require filtered IMU orientation for 3-D EKF')
     args = parser.parse_args(remove_ros_args(args=sys.argv)[1:])
+    if not math.isfinite(args.path_resolution) or args.path_resolution <= 0.0:
+        parser.error('Invalid path resolution')
     if not math.isfinite(args.safety_resume_timeout) or not 1 <= args.safety_resume_timeout <= 600:
         parser.error('Invalid safety resume timeout')
     if args.max_goal_time <= 0 or not math.isfinite(args.max_goal_time) or args.max_retries < 0 or args.max_retries > 5:
@@ -483,15 +503,8 @@ def parse_args():
             or not 1 <= args.recovery_attempts <= 5 or not 0 <= args.max_consecutive_skips <= 10
             or not math.isfinite(args.recovery_max_offset) or not 0 < args.recovery_max_offset <= 0.50):
         parser.error('Invalid recovery bounds')
-    if args.global_route_dir is not None:
-        if args.plan_preview:
-            parser.error('--global-route-dir and --plan-preview are mutually exclusive')
-        if args.execute and not args.route_control:
-            parser.error('Saved route execution requires --route-control')
     if args.route_control and not args.execute:
         parser.error('--route-control requires --execute')
-    if args.plan_preview and args.execute:
-        parser.error('--plan-preview and --execute are mutually exclusive')
     if (not math.isfinite(args.initial_speed_limit)
             or args.initial_speed_limit <= 0.0):
         parser.error('Invalid initial speed limit')
@@ -511,24 +524,16 @@ def main():
     params_file = args.nav2_params.expanduser().resolve()
     route = load_route(args.route, str(map_file))
     route.validate(require_goals=True)
+    if args.execute and any(w.wait_time_sec > 0.0 for w in route.waypoints):
+        if not sys.stdin.isatty():
+            raise RuntimeError(
+                'Routes with wait points require an interactive terminal'
+            )
     grid = load_grid_map(map_file)
     footprint = load_footprint(params_file)
     filtered, skipped = filter_unsafe_route(route, grid, footprint, args.clearance)
     if any(protected(w) and w.id in {entry['id'] for entry in skipped} for w in route.waypoints):
         raise ValueError('Static filtering excluded a protected waypoint')
-    saved = None
-    saved_metadata = None
-    if args.global_route_dir is not None:
-        if skipped:
-            raise ValueError('A saved route cannot skip newly unsafe waypoints; regenerate the plan')
-        directory = args.global_route_dir.expanduser().resolve(strict=True)
-        saved = load_saved_route(directory, route)
-        log = (args.results_file or args.route.expanduser().with_suffix('.results.yaml')).expanduser().resolve()
-        if args.execute and (log.exists() or log.is_relative_to(directory) or log in {map_file, grid.image_path.resolve(), params_file, args.route.expanduser().resolve()}):
-            raise ValueError('Choose a new --results-file outside the planning directory')
-        saved_metadata = {'directory': str(directory), 'report_sha256': digest(directory / 'report.yaml'),
-                          'path_sha256': digest(directory / 'path.csv')}
-        print(f'Saved route validated: {len(saved)} segments; no runtime global replanning')
     print(f'Route: {len(route.waypoints)} points; map-safe: {len(filtered.waypoints)}; skipped: {len(skipped)}')
     for entry in skipped:
         print(f'  SKIP {entry["id"]}: {entry["reason"]}')
@@ -537,11 +542,8 @@ def main():
         print(f'  {i+1}. {wp.id}: ({wp.x:.2f},{wp.y:.2f}), '
               f'required={not wp.skippable}, yaw_required={wp.orientation_required}, '
               f'wait={wp.wait_time_sec:g} s, speed={speed}')
-    if not args.plan_preview and not args.execute:
-        if saved is not None:
-            print('SAVED ROUTE CHECK ONLY: no ROS actions or motion commands sent')
-        else:
-            print('OFFLINE PREVIEW ONLY. Add --plan-preview to query Nav2, --execute to move the robot.')
+    if not args.execute:
+        print('WAYPOINT CHECK ONLY. Add --execute to move the robot.')
         return 0
     if args.execute:
         controller_params = check_position_goal_checker(params_file)
@@ -595,47 +597,12 @@ def main():
     try:
         if events is not None:
             events.publish_status()
-        if args.execute:
-            nav.waitUntilNav2Active(navigator='controller_server', localizer='map_server')
-            verify_live_configuration(nav, map_file, params_file)
-            wait_for_gate(nav, gate)
-        else:
-            nav.waitUntilNav2Active(navigator='planner_server', localizer='map_server')
-        # Preflight all map-safe segments. If an optional segment is not plannable,
-        # remove its target and plan the next segment from the last accepted pose.
-        accepted = []
-        previous = None
-        start_index = 0
-        if saved is not None or args.execute:
-            accepted = [(w, make_pose(nav, w, route_heading(filtered, i)))
-                        for i, w in enumerate(filtered.waypoints)]
-            start_index = len(filtered.waypoints)  # execution plans once later, while held
-        elif not args.execute:
-            first = filtered.waypoints[0]
-            previous = make_pose(nav, first, route_heading(filtered, 0))
-            accepted.append((first, previous))
-            start_index = 1
-        for i in range(start_index, len(filtered.waypoints)):
-            w = filtered.waypoints[i]
-            pose = make_pose(nav, w, route_heading(filtered, i))
-            print(f'[{i+1}/{len(filtered.waypoints)}] Planning to {w.id}...', flush=True)
-            planned = nav.getPath(previous if previous is not None else pose, pose, use_start=(previous is not None))
-            if planned is None or not planned.poses:
-                if not w.skippable:
-                    raise RuntimeError(f'No valid plan to required waypoint {w.id}; mission aborted')
-                entry = {'id': w.id, 'status': 'skipped', 'reason': 'preflight_planner'}
-                results.append(entry)
-                preflight_skips[w.id] = entry
-                print(f'SKIP {w.id}: planner returned no path')
-                continue
-            accepted.append((w, pose))
-            previous = pose
-        if not accepted or accepted[-1][0].skippable:
-            raise RuntimeError('No reachable required final goal')
-        print(f'Preflight complete: {len(accepted)} candidate waypoints')
-        if not args.execute:
-            print('PLAN PREVIEW ONLY: no movement commands sent')
-            return 0
+        nav.waitUntilNav2Active(
+            navigator='controller_server',
+            localizer='map_server',
+        )
+        verify_live_configuration(nav, map_file, params_file)
+        wait_for_gate(nav, gate)
         if args.route_control:
             watchdog = VelocityCommandClient(
                 nav, initial_limit=args.initial_speed_limit,
@@ -667,7 +634,7 @@ def main():
             SafetyPause=SafetyPause, TaskResult=TaskResult,
         )
         execute_mission(nav, gate, motion, watchdog, speed_publisher, events,
-                        connection_guard, filtered, saved, args, controller_params,
+                        connection_guard, filtered, args, controller_params,
                         results, preflight_skips, tf_buffer, helpers)
         events.set_phase('finalizing')
         if watchdog is not None:
@@ -714,8 +681,6 @@ def main():
             log = args.results_file or args.route.expanduser().with_suffix('.results.yaml')
             report = {'timestamp_utc': datetime.now(timezone.utc).isoformat(),
                       'route': str(args.route), 'results': results}
-            if saved_metadata is not None:
-                report['saved_global_route'] = saved_metadata
             log = Path(log).expanduser().resolve()
             # Result file must never overwrite route or source map.
             if log not in {args.route.expanduser().resolve(), map_file}:
