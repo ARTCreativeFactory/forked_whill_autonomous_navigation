@@ -11,15 +11,16 @@ class OusterConfig:
 
 
 def extract_obstacles(xyz, cfg):
-    """Extract obstacle points using horizontal range and height limits."""
+    """Extract obstacles using squared horizontal range and height limits."""
     pts = np.asarray(xyz, dtype=np.float32).reshape(-1, 3)
-    dist = np.hypot(pts[:, 0], pts[:, 1])
+    x, y, z = pts.T
+    dist_sq = x*x + y*y
 
-    valid = np.isfinite(pts).all(axis=1) & (dist >= cfg.min_range)
     marking_mask = (
-        valid
-        & (dist <= cfg.marking_max_range)
-        & (pts[:, 2] >= cfg.marking_min_z)
-        & (pts[:, 2] <= cfg.marking_max_z)
+        np.isfinite(pts).all(axis=1)
+        & (dist_sq >= cfg.min_range**2)
+        & (dist_sq <= cfg.marking_max_range**2)
+        & (z >= cfg.marking_min_z)
+        & (z <= cfg.marking_max_z)
     )
     return pts[marking_mask]
