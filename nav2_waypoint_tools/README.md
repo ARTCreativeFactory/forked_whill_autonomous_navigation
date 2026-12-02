@@ -79,3 +79,27 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
 
 - `--plan-preview` Plannerによる経路確認の実行（Nav2起動時に使用）
 - `--execute`　走行指令の送信
+
+## 必須道路停止イベント
+
+停止線・横断境界での必須停止は、既存Waypoint YAMLを変更せず、別のversion 1
+イベントYAMLを`--stop-events`で指定する。イベントが参照するWaypointは
+`skippable: false`で、`target_position`はWaypoint座標と0.01 m以内で一致させる。
+
+```bash
+ros2 run nav2_waypoint_tools waypoint_route_runner.py \
+  --route "/path/to/waypoints.yaml" \
+  --stop-events "/path/to/road_stop_events.yaml" \
+  --map-yaml "/path/to/map.yaml" \
+  --nav2-params "/path/to/nav2_params.yaml" \
+  --execute --route-control
+```
+
+対象Waypointは`FollowPath` section終端になる。Runnerは接近後に
+`/road_stop/target`を0.5秒周期でpublishし、`/road_stop/control_command`の
+速度上限を`velocity_command_manager`へ適用する。command欠落、識別子不一致、
+sequence退行、controller再起動はミッション異常終了とする。停止後はoperatorが
+`/road_stop/resume`を許可し、Runnerが停止状態を確認して
+`/road_stop/confirm_resume`を呼ぶまで次sectionへ進まない。
+
+書式例は`config/road_stop_events.example.yaml`を参照する。

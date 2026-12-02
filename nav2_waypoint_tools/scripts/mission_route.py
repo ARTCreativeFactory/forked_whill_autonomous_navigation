@@ -8,12 +8,15 @@ def distance(a, b):
     return math.hypot(a[0]-b[0], a[1]-b[1])
 
 
-def protected(w):
-    return not w.skippable or w.orientation_required or w.wait_time_sec > 0 or w.speed_limit_mps is not None
+def protected(w, mandatory_stop_waypoints=()):
+    return (w.id in mandatory_stop_waypoints or not w.skippable
+            or w.orientation_required or w.wait_time_sec > 0
+            or w.speed_limit_mps is not None)
 
 
-def stop_boundary(w, final=False):
-    return final or w.wait_time_sec > 0 or w.orientation_required
+def stop_boundary(w, final=False, mandatory_stop_waypoints=()):
+    return (final or w.id in mandatory_stop_waypoints
+            or w.wait_time_sec > 0 or w.orientation_required)
 
 
 def append_path(points, segment, seam=0.01):
@@ -32,12 +35,13 @@ class Section:
     marks: list  # (waypoint, index in points)
 
 
-def sections(waypoints, segments):
+def sections(waypoints, segments, mandatory_stop_waypoints=()):
     result, points, marks = [], [], []
     for i, w in enumerate(waypoints):
         append_path(points, segments[w.id])
         marks.append((w, len(points)-1))
-        if stop_boundary(w, i == len(waypoints)-1):
+        if stop_boundary(
+                w, i == len(waypoints)-1, mandatory_stop_waypoints):
             result.append(Section(points, marks))
             points, marks = [points[-1]], []
     return result

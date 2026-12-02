@@ -32,13 +32,15 @@ import yaml
 
 from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import load_route, filter_unsafe_route
-from saved_global_route import verify_live_configuration
+from saved_global_route import verify_live_configuration, digest
 from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
 from robot_system_monitor.health import RobotMotionMonitor, UrgHealthGate, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
 from mission_execution import execute_mission
 from mission_route import protected
+from road_stop_client import RoadStopClient
+from road_stop_events import load_road_stop_events
 from types import SimpleNamespace
 
 from nav2_msgs.msg import SpeedLimit
@@ -465,6 +467,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description='Safe map-based waypoint route execution')
     parser.add_argument('--route', type=Path, required=True, help='Saved YAML route')
     parser.add_argument('--map-yaml', type=Path, required=True, help='Static occupancy map YAML')
+    parser.add_argument('--stop-events', type=Path, help='Mandatory road-stop event YAML')
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
@@ -524,6 +527,18 @@ def main():
     params_file = args.nav2_params.expanduser().resolve()
     route = load_route(args.route, str(map_file))
     route.validate(require_goals=True)
+    road_stop_config = (
+        load_road_stop_events(args.stop_events, route, map_file)
+        if args.stop_events is not None else None
+    )
+    road_stop_file = (
+        args.stop_events.expanduser().resolve()
+        if args.stop_events is not None else None
+    )
+    mandatory_stop_waypoints = (
+        road_stop_config.waypoint_ids
+        if road_stop_config is not None else ()
+    )
     if args.execute and any(w.wait_time_sec > 0.0 for w in route.waypoints):
         if not sys.stdin.isatty():
             raise RuntimeError(
@@ -532,7 +547,10 @@ def main():
     grid = load_grid_map(map_file)
     footprint = load_footprint(params_file)
     filtered, skipped = filter_unsafe_route(route, grid, footprint, args.clearance)
-    if any(protected(w) and w.id in {entry['id'] for entry in skipped} for w in route.waypoints):
+    if any(
+            protected(w, mandatory_stop_waypoints)
+            and w.id in {entry['id'] for entry in skipped}
+            for w in route.waypoints):
         raise ValueError('Static filtering excluded a protected waypoint')
     print(f'Route: {len(route.waypoints)} points; map-safe: {len(filtered.waypoints)}; skipped: {len(skipped)}')
     for entry in skipped:
@@ -550,7 +568,7 @@ def main():
         has_attributes = any(
             w.wait_time_sec > 0.0 or w.speed_limit_mps is not None
             for w in route.waypoints
-        )
+        ) or bool(mandatory_stop_waypoints)
         if has_attributes and not args.route_control:
             raise RuntimeError(
                 'Attributed route requires --route-control'
@@ -590,6 +608,7 @@ def main():
     tf_buffer = Buffer() if args.execute else None
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False) if args.execute else None
     watchdog = None
+    road_stops = None
     speed_publisher = None
     motion = None
     results = [{'id': s['id'], 'status': 'skipped', 'reason': s['reason']} for s in skipped]
@@ -620,6 +639,10 @@ def main():
             events.publish_status()
             wait_for_gate(nav, gate)
             wait_stopped(nav, gate, motion)
+            if road_stop_config is not None and road_stop_config.events:
+                road_stops = RoadStopClient(
+                    nav, events.mission_id, road_stop_config
+                )
 
         connection_guard = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
         wait_for_gate(nav, gate)
@@ -635,7 +658,7 @@ def main():
         )
         execute_mission(nav, gate, motion, watchdog, speed_publisher, events,
                         connection_guard, filtered, args, controller_params,
-                        results, preflight_skips, tf_buffer, helpers)
+                        results, preflight_skips, tf_buffer, helpers, road_stops)
         events.set_phase('finalizing')
         if watchdog is not None:
             watchdog.set_hold(True)
@@ -675,15 +698,24 @@ def main():
     finally:
         if watchdog is not None:
             watchdog.stop_updates()
+        if road_stops is not None:
+            road_stops.close()
         if events is not None:
             events.flush()
         if args.execute:
             log = args.results_file or args.route.expanduser().with_suffix('.results.yaml')
             report = {'timestamp_utc': datetime.now(timezone.utc).isoformat(),
                       'route': str(args.route), 'results': results}
+            if road_stop_file is not None:
+                report['road_stop_events'] = {
+                    'file': str(road_stop_file),
+                    'sha256': digest(road_stop_file),
+                }
             log = Path(log).expanduser().resolve()
             # Result file must never overwrite route or source map.
-            if log not in {args.route.expanduser().resolve(), map_file}:
+            if log not in {
+                    args.route.expanduser().resolve(), map_file,
+                    road_stop_file}:
                 log.parent.mkdir(parents=True, exist_ok=True)
                 with log.open('w', encoding='utf-8') as file:
                     yaml.safe_dump(report, file, sort_keys=False, allow_unicode=True)

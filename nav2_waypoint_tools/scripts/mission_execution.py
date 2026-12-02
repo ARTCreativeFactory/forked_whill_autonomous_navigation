@@ -7,10 +7,11 @@ from saved_global_route import make_path, verify_static_path, send_path
 from waypoint_route_core import route_heading
 from route_timing import timing
 from robot_system_monitor.health import require_healthy
+from road_stop_client import RoadStopHold
 
 
 def reference_segment(start, target, resolution=0.10):
-    x,y,yaw = current
+    x,y,yaw = start
     tx,ty,tyaw = target
     if not math.isfinite(resolution) or resolution <= 0.0:
         raise ValueError('Invalid reference resolution')
@@ -30,7 +31,8 @@ def reference_segment(start, target, resolution=0.10):
     return points
 
 
-def build_mission(nav, guard, gate, motion, manager, route, args):
+def build_mission(nav, guard, gate, motion, manager, route, args,
+                  mandatory_stop_waypoints=()):
     guard.check_hold(gate, motion, manager)
     current = guard.current_pose()
     segments = {}
@@ -58,16 +60,22 @@ def build_mission(nav, guard, gate, motion, manager, route, args):
         0.0, on_sample=tick,
     )
     guard.check_hold(gate, motion, manager)
-    return sections(route.waypoints, segments)
+    return sections(route.waypoints, segments, mandatory_stop_waypoints)
 
 
 def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filtered,
                     args, controller_params, results, preflight_skips,
-                    tf_buffer, helpers):
+                    tf_buffer, helpers, road_stops=None):
     h = helpers
     checker = controller_params['goal_checker_plugins'][0]
     goal_tol = float(controller_params[checker]['xy_goal_tolerance'])
-    mission = build_mission(nav, guard, gate, motion, manager, filtered, args)
+    mandatory_stop_waypoints = (
+        road_stops.events.waypoint_ids if road_stops is not None else ()
+    )
+    mission = build_mission(
+        nav, guard, gate, motion, manager, filtered, args,
+        mandatory_stop_waypoints,
+    )
     from nav_msgs.msg import Path as NavPath
     from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
     qos = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
@@ -91,6 +99,10 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
 
     for section in mission:
         terminal = section.marks[-1][0]
+        road_stop_event = (
+            road_stops.event_for_waypoint(terminal.id)
+            if road_stops is not None else None
+        )
         progress = Progress(section,args.control_point_tolerance)
         pending = lambda: [w for w,_ in section.marks[progress.cursor:]]
         events.set_phase('planning',terminal.id)
@@ -112,6 +124,12 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
             nonlocal nominal
             pose = guard.current_pose()
             progress.update(pose)
+            if road_stops is not None and road_stop_event is not None:
+                remaining = max(0.0, progress.arcs[-1] - progress.arc)
+                road_stops.activate_if_due(road_stop_event, remaining)
+                stop_limit = road_stops.poll(nominal)
+                if stop_limit is not None:
+                    set_limit(stop_limit)
             while True:
                 w = progress.next_visit(pose)
                 if w is None:
@@ -130,7 +148,9 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
 
         def skip_missed(w):
             # Only positively observed persistent lethal occupancy permits a runtime skip.
-            if protected(w) or not args.enable_route_recovery or consecutive_skips >= args.max_consecutive_skips:
+            if (protected(w, mandatory_stop_waypoints)
+                    or not args.enable_route_recovery
+                    or consecutive_skips >= args.max_consecutive_skips):
                 raise MissedPoint(w)
             target = (w.x,w.y,section.points[section.marks[progress.cursor][1]][2])
             if not guard.target_blocked(target,gate,motion,manager):
@@ -144,6 +164,13 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
         while True:
             current = h.check_current_pose(guard,gate,motion,manager)
             try:
+                observe()
+            except RoadStopHold:
+                manager.set_hold(True)
+                h.wait_stopped(nav,gate,motion)
+                road_stops.wait_for_resume(
+                    nav, gate, motion, manager, h.wait_stopped
+                )
                 observe()
             except MissedPoint as error:
                 skip_missed(error.waypoint)
@@ -166,6 +193,17 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                 try:
                     outcome = h.wait_nav_task(nav,gate,args.max_goal_time,manager,
                                               allow_safety_pause=True,on_progress=observe)
+                except RoadStopHold:
+                    manager.set_hold(True)
+                    if not h.cancel_and_confirm(nav):
+                        raise RuntimeError(
+                            'Mandatory stop: cancellation not confirmed'
+                        )
+                    h.wait_stopped(nav,gate,motion)
+                    road_stops.wait_for_resume(
+                        nav, gate, motion, manager, h.wait_stopped
+                    )
+                    outcome = 'succeeded'
                 except h.SafetyPause as error:
                     if resumed:
                         raise RuntimeError(f'{terminal.id}: repeated safety fault') from error
@@ -182,6 +220,11 @@ def execute_mission(nav, gate, motion, manager, speed_pub, events, guard, filter
                 h.wait_stopped(nav,gate,motion)
                 if outcome == 'failed' and nav.getResult() != h.TaskResult.FAILED:
                     raise RuntimeError(f'{terminal.id}: unexpected terminal action status')
+            if (outcome == 'succeeded' and road_stops is not None
+                    and road_stops.active_event is not None):
+                road_stops.wait_for_resume(
+                    nav, gate, motion, manager, h.wait_stopped
+                )
             if outcome != 'succeeded':
                 if not args.enable_route_recovery or retries >= args.recovery_attempts:
                     raise RuntimeError(f'{terminal.id}: section {outcome}; stopped')

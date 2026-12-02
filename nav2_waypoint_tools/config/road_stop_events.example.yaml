@@ -1,0 +1,11 @@
+version: 1
+frame_id: map
+map_yaml: /path/to/map.yaml
+events:
+  - id: stop001
+    type: stop_line
+    waypoint_id: wp010
+    section_id: section001
+    boundary_position: {x: 12.8, y: 4.2, z: 0.0}
+    target_position: {x: 12.0, y: 4.2, z: 0.0}
+    activation_distance: 5.0

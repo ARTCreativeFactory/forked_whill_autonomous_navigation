@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>nav2_waypoint_tools</name>
-  <version>0.0.1</version>
+  <version>0.1.0</version>
   <description>Nav2 waypoint tools package</description>
   <maintainer email="ed26002@nda.ac.jp">selab</maintainer>
   <license>Apache-2.0</license>
@@ -19,6 +19,7 @@
   <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>navigation_interfaces</exec_depend>
 
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>

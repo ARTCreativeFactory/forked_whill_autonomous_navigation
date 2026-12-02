@@ -28,6 +28,8 @@ install(FILES
   scripts/route_timing.py
   scripts/mission_route.py
   scripts/mission_execution.py
+  scripts/road_stop_events.py
+  scripts/road_stop_client.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
