@@ -1,6 +1,11 @@
 """ROS adapter for fail-closed mandatory road-stop Runner integration."""
 import math
+import os
+import select
+import sys
+import termios
 import time
+import tty
 
 import rclpy
 from rclpy.qos import (
@@ -12,9 +17,10 @@ from rclpy.qos import (
 from rclpy.time import Time
 
 from navigation_interfaces.msg import StopControlCommand, StopEvent, StopTarget
-from navigation_interfaces.srv import ConfirmStopResume
+from navigation_interfaces.srv import AuthorizeStop, ConfirmStopResume
+from robot_system_monitor.health import WheelOdometryHealthGate
 
-from road_stop_events import CommandSequenceGuard
+from road_stop_events import CommandSequenceGuard, is_operator_release_key
 
 
 def _qos(transient=False):
@@ -47,6 +53,9 @@ class RoadStopClient:
         self.resume_authorized = False
         self.fault = None
         self.guard = CommandSequenceGuard(self.COMMAND_TIMEOUT)
+        self.wheel_health = WheelOdometryHealthGate(
+            node, timeout=0.2, diagnostic_timeout=0.3
+        )
         self.publisher = node.create_publisher(
             StopTarget, '/road_stop/target', _qos(transient=True)
         )
@@ -61,6 +70,9 @@ class RoadStopClient:
         )
         self.confirm_client = node.create_client(
             ConfirmStopResume, '/road_stop/confirm_resume'
+        )
+        self.authorize_client = node.create_client(
+            AuthorizeStop, '/road_stop/resume'
         )
         self.timer = node.create_timer(
             self.HEARTBEAT_PERIOD, self._heartbeat
@@ -172,28 +184,66 @@ class RoadStopClient:
                         timeout=None):
         if self.active_event is None:
             raise RuntimeError('No active mandatory road stop')
+        if not sys.stdin.isatty():
+            raise RuntimeError(
+                'Mandatory road-stop release requires an interactive terminal'
+            )
         manager.set_hold(True)
         wait_stopped(nav, gate, motion)
         deadline = None if timeout is None else time.monotonic() + timeout
-        while rclpy.ok():
-            rclpy.spin_once(nav, timeout_sec=0.05)
-            manager.assert_healthy()
-            if not gate.healthy():
-                raise RuntimeError(
-                    'Health failure during mandatory stop wait: '
-                    + '; '.join(gate.failure_reasons())
+        descriptor = sys.stdin.fileno()
+        original_settings = termios.tcgetattr(descriptor)
+        authorization_requested = False
+        print(
+            f'{self.active_event.event_id}: stopped; '
+            'press SPACE once to request release',
+            flush=True,
+        )
+        try:
+            tty.setcbreak(descriptor)
+            termios.tcflush(descriptor, termios.TCIFLUSH)
+            while rclpy.ok():
+                rclpy.spin_once(nav, timeout_sec=0.05)
+                manager.assert_healthy()
+                if not gate.healthy():
+                    raise RuntimeError(
+                        'Health failure during mandatory stop wait: '
+                        + '; '.join(gate.failure_reasons())
+                    )
+                wheel_reasons = self.wheel_health.failure_reasons()
+                if wheel_reasons:
+                    raise RuntimeError(
+                        'Wheel odometry failure during mandatory stop wait: '
+                        + '; '.join(wheel_reasons)
+                    )
+                if self.fault is not None:
+                    raise RuntimeError(self.fault)
+                if (time.monotonic() - self.last_command_received
+                        > self.COMMAND_TIMEOUT):
+                    raise RuntimeError('Road-stop control command timed out')
+                if not manager.hold or not motion.stopped():
+                    raise RuntimeError(
+                        'Robot stop or route hold was not maintained'
+                    )
+                readable, _, _ = select.select(
+                    [descriptor], [], [], 0.0
                 )
-            if self.fault is not None:
-                raise RuntimeError(self.fault)
-            if (time.monotonic() - self.last_command_received
-                    > self.COMMAND_TIMEOUT):
-                raise RuntimeError('Road-stop control command timed out')
-            if not motion.stopped():
-                raise RuntimeError('Robot moved during mandatory stop wait')
-            if self.resume_authorized:
-                break
-            if deadline is not None and time.monotonic() >= deadline:
-                raise RuntimeError('Mandatory road-stop resume timed out')
+                if readable:
+                    key = os.read(descriptor, 1)
+                    if not key:
+                        raise RuntimeError('Operator terminal disconnected')
+                    if (is_operator_release_key(key)
+                            and not authorization_requested):
+                        self._request_authorization(nav)
+                        authorization_requested = True
+                if authorization_requested and self.resume_authorized:
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise RuntimeError('Mandatory road-stop resume timed out')
+        finally:
+            termios.tcsetattr(
+                descriptor, termios.TCSANOW, original_settings
+            )
         if not rclpy.ok():
             raise RuntimeError('ROS shutdown during mandatory stop wait')
         if not self.confirm_client.wait_for_service(timeout_sec=3.0):
@@ -211,6 +261,25 @@ class RoadStopClient:
         self.latest_speed_limit = None
         self.hold_required = False
         self.resume_authorized = False
+
+    def _request_authorization(self, nav):
+        if not self.authorize_client.wait_for_service(timeout_sec=3.0):
+            raise RuntimeError('Road-stop authorization service unavailable')
+        request = AuthorizeStop.Request()
+        request.mission_id = self.mission_id
+        request.event_id = self.active_event.event_id
+        future = self.authorize_client.call_async(request)
+        rclpy.spin_until_future_complete(nav, future, timeout_sec=3.0)
+        if (not future.done() or future.result() is None
+                or not future.result().authorized):
+            reason = (
+                future.result().reason
+                if future.done() and future.result() is not None
+                else 'no response'
+            )
+            raise RuntimeError(
+                f'Road-stop release authorization rejected: {reason}'
+            )
 
     def close(self):
         self.timer.cancel()

@@ -15,6 +15,11 @@ EVENT_TYPES = {
 }
 
 
+def is_operator_release_key(value):
+    """Temporary operator binding; replace after the assigned review."""
+    return value == b' '
+
+
 def _point(value, field):
     if not isinstance(value, dict) or not set(value) <= {'x', 'y', 'z'}:
         raise ValueError(f'{field}: expected x/y/z point')

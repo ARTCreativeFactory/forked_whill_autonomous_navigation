@@ -539,10 +539,12 @@ def main():
         road_stop_config.waypoint_ids
         if road_stop_config is not None else ()
     )
-    if args.execute and any(w.wait_time_sec > 0.0 for w in route.waypoints):
+    if args.execute and (
+            any(w.wait_time_sec > 0.0 for w in route.waypoints)
+            or bool(mandatory_stop_waypoints)):
         if not sys.stdin.isatty():
             raise RuntimeError(
-                'Routes with wait points require an interactive terminal'
+                'Wait points and road stops require an interactive terminal'
             )
     grid = load_grid_map(map_file)
     footprint = load_footprint(params_file)

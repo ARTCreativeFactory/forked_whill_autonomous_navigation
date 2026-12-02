@@ -99,7 +99,13 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
 `/road_stop/target`を0.5秒周期でpublishし、`/road_stop/control_command`の
 速度上限を`velocity_command_manager`へ適用する。command欠落、識別子不一致、
 sequence退行、controller再起動はミッション異常終了とする。停止後はoperatorが
-`/road_stop/resume`を許可し、Runnerが停止状態を確認して
-`/road_stop/confirm_resume`を呼ぶまで次sectionへ進まない。
+Runnerの対話端末でスペースキーを1回押す。Runnerは既存のroute hold、action終了、
+走行安全状態、停止状態および`WheelOdometryHealthGate`を検証して
+`/road_stop/resume`を呼ぶ。Controllerの承認後、Runnerが再度停止状態を確認して
+`/road_stop/confirm_resume`を呼ぶまで次sectionへ進まない。スペースキーは暫定割当であり、
+正式な解除操作は担当者レビュー後に置き換える。
+
+停止イベントを含む実行には対話TTYが必要である。全運用モードで`/wheel_odom`と
+`/wheel_odometry/diagnostics`を起動するBringup変更は本PRの対象外とする。
 
 書式例は`config/road_stop_events.example.yaml`を参照する。

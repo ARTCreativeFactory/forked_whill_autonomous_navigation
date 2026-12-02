@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from mission_route import sections  # noqa: E402
 from road_stop_events import (  # noqa: E402
     CommandSequenceGuard,
+    is_operator_release_key,
     load_road_stop_events,
 )
 
@@ -128,6 +129,12 @@ class RoadStopEventsTest(unittest.TestCase):
                 1_100_000_000, 1_700_000_001,
                 'mission', 'stop001', 1_000_000_000,
             )
+
+    def test_temporary_operator_release_key_is_space_only(self):
+        self.assertTrue(is_operator_release_key(b' '))
+        for value in (b'g', b'\n', b'\x1b', b'', ' '):
+            with self.subTest(value=value):
+                self.assertFalse(is_operator_release_key(value))
 
 
 if __name__ == '__main__':
