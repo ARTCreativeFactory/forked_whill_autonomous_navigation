@@ -26,7 +26,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
 
-from trajectory_waypoint_navigator import load_grid_map, load_footprint
+from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import load_route, route_heading, filter_unsafe_route
 from saved_global_route import load_saved_route, make_path, verify_live_configuration, send_path, digest
 from route_recovery import RouteRecovery

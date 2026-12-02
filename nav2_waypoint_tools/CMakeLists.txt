@@ -11,7 +11,6 @@ install(DIRECTORY
 
 install(PROGRAMS
   scripts/trajectory_to_waypoints.py
-  scripts/trajectory_waypoint_navigator.py
   scripts/waypoint_editor.py
   scripts/waypoint_route_runner.py
   scripts/global_route_planner.py
@@ -19,6 +18,7 @@ install(PROGRAMS
 )
 
 install(FILES
+  scripts/map_geometry.py
   scripts/waypoint_route_core.py
   scripts/global_route_evaluation.py
   scripts/saved_global_route.py

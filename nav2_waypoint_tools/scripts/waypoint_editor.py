@@ -19,7 +19,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from visualization_msgs.msg import InteractiveMarker, InteractiveMarkerControl, InteractiveMarkerFeedback, Marker
 
-from trajectory_waypoint_navigator import load_grid_map, load_footprint
+from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import Route, load_route, route_heading, save_route
 
 

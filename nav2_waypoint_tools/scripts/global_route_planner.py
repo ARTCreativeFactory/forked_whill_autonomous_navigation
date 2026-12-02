@@ -25,7 +25,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 import yaml
 
 from global_route_evaluation import evaluate_route, initial_rows, summarize
-from trajectory_waypoint_navigator import load_grid_map, load_footprint
+from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import load_route
 
 

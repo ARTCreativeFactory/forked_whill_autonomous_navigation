@@ -3,10 +3,7 @@
 Run after sourcing ROS: python3 -m unittest discover -s tests -v
 """
 
-import contextlib
 from dataclasses import replace
-import importlib.util
-import io
 import math
 from pathlib import Path
 import sys
@@ -17,12 +14,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location(
-    "trajectory_waypoint_navigator", ROOT / "scripts/trajectory_waypoint_navigator.py"
-)
-nav = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = nav
-SPEC.loader.exec_module(nav)
+sys.path.insert(0, str(ROOT / "scripts"))
 
 FOOTPRINT = ((0.8, 0.3), (0.8, -0.3), (-0.3, -0.3), (-0.3, 0.3))
 

@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import time
+from map_geometry import GridMap
 from route_timing import timing
 
 
@@ -59,7 +60,6 @@ def planar_transform(point, translation, yaw):
 
 
 def grid_from_costmap(msg):
-    from trajectory_waypoint_navigator import GridMap
     m = msg.metadata
     p, q = m.origin.position, m.origin.orientation
     w, h, r = m.size_x, m.size_y, float(m.resolution)
