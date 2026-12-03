@@ -1,7 +1,25 @@
 #!/usr/bin/env python3
 import math
 import time
-from .abnormality_detection import (finite_values, timestamp_failure_reason, reception_failure_reason, diagnostic_level, alignment_status_failure_reason, localization_failure_reasons)
+from .abnormality_detection import (
+    timestamp_failure_reason,
+    reception_failure_reason,
+    diagnostic_level,
+    alignment_status_failure_reason,
+    localization_failure_reasons,
+    urg_failure_reasons,
+    imu_failure_reason,
+    wheel_twist_failure_reason,
+    wheel_diagnostic_timestamp_failure_reason,
+    wheel_diagnostic_failure_reason,
+    odometry_failure_reason,
+    odometry_freshness_failure_reasons,
+    odometry_is_stationary,
+    whill_state_failure_reason,
+    whill_freshness_failure_reasons,
+    whill_is_stationary,
+    stationary_duration_confirmed,
+)
 from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
@@ -74,13 +92,10 @@ class LocalizationHealthGate:
             return
 
     def failure_reasons(self):
-        return localization_failure_reasons(
-            self.last_received,
-            self.last_stamp,
-            self.valid,
-            self.invalid_reason,
+        return urg_failure_reasons(
+            self.statuses,
+            self.last_at,
             time.monotonic(),
-            self.node.get_clock().now().nanoseconds,
             self.timeout,
         )
 
@@ -138,23 +153,15 @@ class StampedInputGate:
 
 class ImuHealthGate(StampedInputGate):
     def __init__(self, node, topic='/ouster/imu', timeout=0.2,
-                 frame='os_imu', require_orientation=False):
+                 frame='os_imu', require_orientation=False,
+                 orientation_norm_tolerance=0.05):
         def validate(msg):
-            g, a, q = msg.angular_velocity, msg.linear_acceleration, msg.orientation
-            if msg.header.frame_id != frame:
-                return f'unexpected frame {msg.header.frame_id!r}'
-            if not all(math.isfinite(v) for v in (g.x, g.y, g.z, a.x, a.y, a.z)):
-                return 'nonfinite IMU measurement'
-            for cov in (msg.angular_velocity_covariance, msg.linear_acceleration_covariance):
-                if not all(math.isfinite(v) for v in cov) or any(cov[i] < 0 for i in (0, 4, 8)):
-                    return 'gyro or acceleration covariance invalid/unavailable'
-            if require_orientation:
-                norm = math.sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w)
-                if (not math.isfinite(norm) or abs(norm - 1.0) > 0.05
-                        or not all(math.isfinite(msg.orientation_covariance[i])
-                                   and msg.orientation_covariance[i] > 0 for i in (0, 4, 8))):
-                    return 'invalid orientation or orientation covariance'
-            return None
+            return imu_failure_reason(
+                msg,
+                frame,
+                require_orientation,
+                orientation_norm_tolerance,
+            )
         super().__init__(node, Imu, topic, validate, timeout)
 
 
@@ -164,24 +171,11 @@ class WheelOdometryHealthGate:
     def __init__(self, node, timeout=0.20, diagnostic_timeout=0.30, *, require_pose=True):
         if not math.isfinite(diagnostic_timeout) or diagnostic_timeout <= 0:
             raise ValueError('Diagnostic timeout must be finite and positive')
-
         self.node = node
         self.require_pose = require_pose
         self.timeout, self.diagnostic_timeout = timeout, diagnostic_timeout
         self.last_received = self.last_stamp = None
         self.invalid_reason = 'diagnostics not received'
-
-        def validate(msg):
-            t = msg.twist.twist
-            if msg.header.frame_id != 'odom' or msg.child_frame_id != 'base_link':
-                return 'unexpected odometry frames'
-            if not all(math.isfinite(v) for v in (t.linear.x, t.linear.y, t.angular.z)):
-                return 'nonfinite wheel twist'
-            if not all(math.isfinite(msg.twist.covariance[i]) and msg.twist.covariance[i] > 0
-                       for i in (0, 7, 35)):
-                return 'invalid wheel twist covariance'
-            return None
-
         self.odom = StampedInputGate(node, Odometry, '/wheel_odom', validate, timeout)
         self.subscription = node.create_subscription(
             DiagnosticArray, '/wheel_odometry/diagnostics', self.callback, 10)
@@ -193,42 +187,41 @@ class WheelOdometryHealthGate:
         self.last_received = time.monotonic()
         stamp = Time.from_msg(msg.header.stamp).nanoseconds
         now_ns = self.node.get_clock().now().nanoseconds
-        if (len(statuses) != 1 or stamp <= 0 or
-                (self.last_stamp is not None and stamp < self.last_stamp) or
-                not 0 <= (now_ns - stamp)*1e-9 <= self.diagnostic_timeout):
-            self.invalid_reason = 'invalid or stale diagnostics timestamp/status'
+        reason = wheel_diagnostic_timestamp_failure_reason(
+            statuses,
+            stamp,
+            self.last_stamp,
+            now_ns,
+            self.diagnostic_timeout,
+        )
+        if reason is not None:
+            self.invalid_reason = reason
             return
         self.last_stamp = stamp
-        status = statuses[0]
-        v = {item.key: item.value for item in status.values}
-        try:
-            ages = float(v['input_age_sec']), float(v['valid_age_sec'])
-            valid_ages = all(math.isfinite(a) and 0 <= a <= self.timeout for a in ages)
-        except (ValueError, KeyError, TypeError):
-            valid_ages = False
-        level = diagnostic_level(status)
-        pose_ok = level == 0 and v.get('pose_valid') == 'true'
-        pose_only_warn = (not self.require_pose and level == 1
-                        and v.get('pose_valid') == 'false'
-                        and status.message == 'twist valid; integrated pose lost across a gap')
-        valid = ((pose_ok or pose_only_warn) and valid_ages
-                and all(v.get(k) == 'true' for k in ('calibration_confirmed', 'twist_valid'))
-                and v.get('power_on') == '1' and v.get('error') == '0')
-        self.invalid_reason = None if valid else f'level={level}, {status.message}; {v}'
+        self.invalid_reason = wheel_diagnostic_failure_reason(
+            statuses[0],
+            self.timeout,
+            self.require_pose,
+        )
 
     def failure_reasons(self):
         reasons = self.odom.failure_reasons()
         prefix = '/wheel_odometry/diagnostics'
         if self.last_received is None or self.last_stamp is None:
             return reasons + [f'{prefix}: {self.invalid_reason}']
-        elapsed = time.monotonic() - self.last_received
-        source_age = (self.node.get_clock().now().nanoseconds - self.last_stamp)*1e-9
-        if elapsed > self.diagnostic_timeout or not 0 <= source_age <= self.diagnostic_timeout:
-            reasons.append(f'{prefix}: stale diagnostics')
-        if self.invalid_reason:
-            reasons.append(f'{prefix}: {self.invalid_reason}')
-        # /wheel_odom independently checks actual feedback continuity. Do not
-        # extrapolate an old diagnostic age past newer valid wheel messages.
+        checks = [
+            reception_failure_reason(
+                self.last_received, time.monotonic(),
+                self.diagnostic_timeout,
+            ),
+            timestamp_failure_reason(
+                self.last_stamp,
+                self.node.get_clock().now().nanoseconds,
+                self.diagnostic_timeout,
+            ),
+            self.invalid_reason,
+        ]
+        reasons.extend(f'{prefix}: {r}' for r in checks if r is not None)
         return reasons
 
     def healthy(self):
@@ -254,13 +247,18 @@ class RobotMotionMonitor:
         twist = msg.twist.twist
         values = (twist.linear.x, twist.linear.y, twist.linear.z,
                   twist.angular.x, twist.angular.y, twist.angular.z)
-        # Check all six components for 3-D EKF; preserve the previous API.
-        if (msg.child_frame_id != 'base_link' or not all(math.isfinite(v) for v in values)
-                or stamp <= 0):
+        reason = odometry_failure_reason(
+            msg.child_frame_id,
+            values,
+            stamp,
+            self.last_stamp,
+        )
+        if reason is not None:
             self.stationary_since = self.last_received = None
-            self.invalid_reason = (f'invalid /odom_nav (child_frame_id={msg.child_frame_id!r}, '
-                                   f'stamp_ns={stamp}, velocity={values})')
+            self.invalid_reason = reason
             return
+        if reception_failure_reason(self.last_received, now, self.timeout) is not None:
+            self.stationary_since = None
         if self.last_stamp is not None and stamp <= self.last_stamp:
             self.stationary_since = self.last_received = None
             self.invalid_reason = f'/odom_nav timestamp did not advance (stamp_ns={stamp}, previous_ns={self.last_stamp})'
@@ -270,26 +268,30 @@ class RobotMotionMonitor:
         self.last_stamp, self.last_received, self.invalid_reason = stamp, now, None
         self.linear_speed = math.hypot(*values[:3])
         self.angular_speed = math.hypot(*values[3:])
-        age = (self.node.get_clock().now().nanoseconds - stamp)*1e-9
-        if (0 <= age <= self.timeout and self.linear_speed <= self.linear_threshold
-                and self.angular_speed <= self.angular_threshold):
+        stationary = odometry_is_stationary(
+            self.linear_speed,
+            self.angular_speed,
+            stamp,
+            self.node.get_clock().now().nanoseconds,
+            self.timeout,
+            self.linear_threshold,
+            self.angular_threshold,
+        )
+        if stationary:
             if self.stationary_since is None:
                 self.stationary_since = now
         else:
             self.stationary_since = None
 
     def failure_reasons(self):
-        if self.last_received is None or self.last_stamp is None:
-            return [f'odometry: {self.invalid_reason}']
-        age = (self.node.get_clock().now().nanoseconds - self.last_stamp)*1e-9
-        reasons = []
-        received_age = time.monotonic() - self.last_received
-        if received_age > self.timeout:
-            reasons.append(f'odometry: /odom_nav reception stale (age={received_age:.3f}s, limit={self.timeout:.3f}s)')
-        if not 0 <= age <= self.timeout:
-            reasons.append(f'odometry: /odom_nav source timestamp outside freshness window '
-                           f'(age={age:.3f}s, allowed=0..{self.timeout:.3f}s)')
-        return reasons
+        return odometry_freshness_failure_reasons(
+            self.last_received,
+            self.last_stamp,
+            self.invalid_reason,
+            time.monotonic(),
+            self.node.get_clock().now().nanoseconds,
+            self.timeout,
+        )
 
     def healthy(self):
         return not self.failure_reasons()
@@ -298,8 +300,11 @@ class RobotMotionMonitor:
         self.stationary_since = None
 
     def stopped(self):
-        return (self.healthy() and self.stationary_since is not None
-                and time.monotonic() - self.stationary_since >= self.stable_time)
+        return self.healthy() and stationary_duration_confirmed(
+            self.stationary_since,
+            time.monotonic(),
+            self.stable_time,
+        )
 
 
 class WhillMotionMonitor:
@@ -332,25 +337,25 @@ class WhillMotionMonitor:
         previous_received = self.last_received
         self.left_motor_speed = float(msg.left_motor_speed)
         self.right_motor_speed = float(msg.right_motor_speed)
-        if msg.power_on != 1 or msg.error != 0:
-            self.invalidate(
-                f'WHILL power/error: {msg.power_on}/{msg.error}'
-            )
+        reason = whill_state_failure_reason(
+            msg.power_on,
+            msg.error,
+            self.left_motor_speed,
+            self.right_motor_speed,
+        )
+        if reason is not None:
+            self.invalidate(reason)
             return
-        if not all(math.isfinite(v) for v in
-                   (self.left_motor_speed, self.right_motor_speed)):
-            self.invalidate('Invalid WHILL motor speed')
-            return
-        if (previous_received is None
-                or now - previous_received > self.timeout):
+        if reception_failure_reason(previous_received, now, self.timeout) is not None:
             self.stationary_since = None
         self.last_received = now
         self.invalid_reason = None
-        max_motor_speed = max(
-            abs(self.left_motor_speed),
-            abs(self.right_motor_speed),
+        stationary = whill_is_stationary(
+            self.left_motor_speed,
+            self.right_motor_speed,
+            self.motor_speed_threshold_kmh,
         )
-        if max_motor_speed <= self.motor_speed_threshold_kmh:
+        if stationary:
             if self.stationary_since is None:
                 self.stationary_since = now
         else:
@@ -362,15 +367,12 @@ class WhillMotionMonitor:
         self.invalid_reason = reason
 
     def failure_reasons(self):
-        if self.last_received is None:
-            return [f'WHILL: {self.invalid_reason}']
-        age = time.monotonic() - self.last_received
-        if age > self.timeout:
-            return [
-                f'WHILL state stale '
-                f'(age={age:.3f}s, limit={self.timeout:.3f}s)'
-            ]
-        return []
+        return whill_freshness_failure_reasons(
+            self.last_received,
+            self.invalid_reason,
+            time.monotonic(),
+            self.timeout,
+        )
 
     def healthy(self):
         return not self.failure_reasons()
@@ -386,10 +388,10 @@ class WhillMotionMonitor:
         return self.last_received - self.stationary_since
 
     def stopped(self):
-        return (
-            self.healthy()
-            and self.stationary_since is not None
-            and self.stable_elapsed() >= self.stable_time
+        return self.healthy() and stationary_duration_confirmed(
+            self.stationary_since,
+            self.last_received,
+            self.stable_time,
         )
 
 

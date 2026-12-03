@@ -155,3 +155,158 @@ def recovery_attempt_failure_reason(attempts, max_attempts):
     if attempts >= max_attempts:
         return f'recovery attempts exhausted ({attempts}/{max_attempts})'
     return None
+
+
+def urg_failure_reasons(statuses, last_received, now, timeout):
+    if last_received is None:
+        return ['URG: /urg_obstacle_filter/status not received']
+    reasons = []
+    reason = reception_failure_reason(last_received, now, timeout)
+    if reason is not None:
+        reasons.append(f'URG: {reason}')
+    for side in ('left', 'right'):
+        status = statuses.get(side)
+        if status is None:
+            reasons.append(f'URG {side}: diagnostic missing')
+        elif diagnostic_level(status) != 0:
+            reasons.append(
+                f'URG {side}: level={diagnostic_level(status)}, '
+                f'message={status.message!r}'
+            )
+    return reasons
+
+
+def imu_failure_reason(msg, frame, require_orientation=False,
+                       orientation_norm_tolerance=0.05):
+    g, a, q = msg.angular_velocity, msg.linear_acceleration, msg.orientation
+    if msg.header.frame_id != frame:
+        return f'unexpected frame {msg.header.frame_id!r}'
+    if not finite_values(g.x, g.y, g.z, a.x, a.y, a.z):
+        return 'nonfinite IMU measurement'
+    for cov in (msg.angular_velocity_covariance, msg.linear_acceleration_covariance):
+        if not finite_values(*cov) or any(cov[i] < 0 for i in (0, 4, 8)):
+            return 'gyro or acceleration covariance invalid/unavailable'
+    if require_orientation:
+        norm = math.sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w)
+        if (not math.isfinite(norm)
+                or abs(norm - 1.0) > orientation_norm_tolerance
+                or not all(math.isfinite(msg.orientation_covariance[i])
+                           and msg.orientation_covariance[i] > 0 for i in (0, 4, 8))):
+            return 'invalid orientation or orientation covariance'
+    return None
+
+
+def wheel_twist_failure_reason(msg):
+    t = msg.twist.twist
+    if msg.header.frame_id != 'odom' or msg.child_frame_id != 'base_link':
+        return 'unexpected odometry frames'
+    if not finite_values(t.linear.x, t.linear.y, t.angular.z):
+        return 'nonfinite wheel twist'
+    if not all(math.isfinite(msg.twist.covariance[i])
+               and msg.twist.covariance[i] > 0 for i in (0, 7, 35)):
+        return 'invalid wheel twist covariance'
+    return None
+
+
+def wheel_diagnostic_timestamp_failure_reason(
+        statuses, stamp, previous_stamp, now_ns, timeout):
+    if len(statuses) != 1:
+        return f'invalid diagnostic count: {len(statuses)}'
+    # Preserve the existing diagnostic timestamp policy.
+    if previous_stamp is not None and stamp < previous_stamp:
+        return (
+            f'diagnostic timestamp moved backwards '
+            f'(stamp_ns={stamp}, previous_ns={previous_stamp})'
+        )
+    return timestamp_failure_reason(stamp, now_ns, timeout)
+
+
+def wheel_diagnostic_failure_reason(status, timeout, require_pose):
+    values = {item.key: item.value for item in status.values}
+    try:
+        ages = float(values['input_age_sec']), float(values['valid_age_sec'])
+        valid_ages = all(math.isfinite(a) and 0 <= a <= timeout for a in ages)
+    except (ValueError, KeyError, TypeError):
+        valid_ages = False
+    level = diagnostic_level(status)
+    pose_ok = level == 0 and values.get('pose_valid') == 'true'
+    pose_only_warn = (
+        not require_pose
+        and level == 1
+        and values.get('pose_valid') == 'false'
+        and status.message == 'twist valid; integrated pose lost across a gap'
+    )
+    valid = (
+        (pose_ok or pose_only_warn)
+        and valid_ages
+        and all(values.get(k) == 'true'
+                for k in ('calibration_confirmed', 'twist_valid'))
+        and values.get('power_on') == '1'
+        and values.get('error') == '0'
+    )
+    return None if valid else f'level={level}, {status.message}; {values}'
+
+
+def odometry_failure_reason(child_frame, values, stamp, previous_stamp):
+    if child_frame != 'base_link' or not finite_values(*values) or stamp <= 0:
+        return (
+            f'invalid /odom_nav (child_frame_id={child_frame!r}, '
+            f'stamp_ns={stamp}, velocity={values})'
+        )
+    if previous_stamp is not None and stamp <= previous_stamp:
+        return (
+            f'/odom_nav timestamp did not advance '
+            f'(stamp_ns={stamp}, previous_ns={previous_stamp})'
+        )
+    return None
+
+
+def odometry_freshness_failure_reasons(last_received, last_stamp,
+                                       invalid_reason, now, now_ns, timeout):
+    if last_received is None or last_stamp is None:
+        return [f'odometry: {invalid_reason}']
+    reasons = [
+        reception_failure_reason(last_received, now, timeout),
+        timestamp_failure_reason(last_stamp, now_ns, timeout),
+    ]
+    return [f'odometry: /odom_nav {r}' for r in reasons if r is not None]
+
+
+def odometry_is_stationary(linear_speed, angular_speed, stamp_ns, now_ns,
+                           timeout, linear_threshold, angular_threshold):
+    return (
+        timestamp_failure_reason(stamp_ns, now_ns, timeout) is None
+        and finite_values(linear_speed, angular_speed)
+        and linear_speed <= linear_threshold
+        and angular_speed <= angular_threshold
+    )
+
+
+def whill_state_failure_reason(power_on, error, left_speed, right_speed):
+    if power_on != 1 or error != 0:
+        return f'WHILL power/error: {power_on}/{error}'
+    if not finite_values(left_speed, right_speed):
+        return 'Invalid WHILL motor speed'
+    return None
+
+
+def whill_freshness_failure_reasons(last_received, invalid_reason, now, timeout):
+    if last_received is None:
+        return [f'WHILL: {invalid_reason}']
+    reason = reception_failure_reason(last_received, now, timeout)
+    return [f'WHILL: {reason}'] if reason is not None else []
+
+
+def whill_is_stationary(left_speed, right_speed, threshold):
+    return (
+        finite_values(left_speed, right_speed)
+        and max(abs(left_speed), abs(right_speed)) <= threshold
+    )
+
+
+def stationary_duration_confirmed(stationary_since, last_time, stable_time):
+    return (
+        stationary_since is not None
+        and last_time is not None
+        and last_time - stationary_since >= stable_time
+    )
