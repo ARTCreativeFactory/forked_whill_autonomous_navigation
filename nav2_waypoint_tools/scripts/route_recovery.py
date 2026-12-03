@@ -4,7 +4,7 @@ import time
 from map_geometry import GridMap
 from mission_route import protected
 from route_timing import timing
-from robot_system_monitor.abnormality_detection import pose_failure_reason
+from robot_system_monitor.abnormality_detection import pose_failure_reason, costmap_failure_reasons
 
 
 def may_skip(waypoint, count, limit, blocked):
@@ -67,16 +67,19 @@ class RouteRecovery:
         return (self.nav.get_clock().now()-Time.from_msg(stamp)).nanoseconds*1e-9
 
     def failure_reasons(self):
+        from rclpy.time import Time
         if self.latest is None:
             return ['local costmap not received']
         received, msg = self.latest
-        m = msg.metadata
-        if msg.header.frame_id != 'odom' or not 0 < m.size_x*m.size_y <= 2_000_000 or len(msg.data) != m.size_x*m.size_y:
-            return ['invalid local costmap geometry']
-        timeout = timing(self.nav, 'recovery_costmap_timeout_sec')
-        if time.monotonic()-received > timeout or not 0 <= self.age(msg.header.stamp) <= timeout:
-            return ['local costmap stale']
-        return []
+        return costmap_failure_reasons(
+            msg,
+            received,
+            Time.from_msg(msg.header.stamp).nanoseconds,
+            time.monotonic(),
+            self.nav.get_clock().now().nanoseconds,
+            timing(self.nav, 'recovery_costmap_timeout_sec'),
+            check_origin=False,
+        )
 
     def check_hold(self, gate, motion, watchdog):
         from robot_system_monitor.health import require_healthy

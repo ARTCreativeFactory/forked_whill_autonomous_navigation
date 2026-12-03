@@ -38,3 +38,77 @@ def pose_failure_reason(pose, stamp_ns, now_ns, timeout):
     if not finite_values(*pose):
         return f'nonfinite robot pose: {pose}'
     return timestamp_failure_reason(stamp_ns, now_ns, timeout)
+
+
+def diagnostic_level(status):
+    level = status.level
+    return int.from_bytes(level, 'little') if isinstance(level, bytes) else level
+
+
+def alignment_status_failure_reason(status):
+    values = {item.key: item.value for item in status.values}
+    if (diagnostic_level(status) == 0
+            and status.message == 'ok'
+            and values.get('has_converged') == 'true'
+            and values.get('map_received') == 'true'
+            and values.get('initialpose_received') == 'true'):
+        return None
+    return (
+        f'level={diagnostic_level(status)}, message={status.message!r}, '
+        f'has_converged={values.get("has_converged", "missing")}, '
+        f'map_received={values.get("map_received", "missing")}, '
+        f'initialpose_received={values.get("initialpose_received", "missing")}'
+    )
+
+
+def localization_failure_reasons(last_received, last_stamp, valid, invalid_reason,
+                                 now, now_ns, timeout):
+    if last_received is None or last_stamp is None:
+        return ['localization: /alignment_status alignment not received']
+    reasons = [
+        reception_failure_reason(last_received, now, timeout),
+        timestamp_failure_reason(last_stamp, now_ns, timeout),
+    ]
+    if not valid:
+        reasons.append(invalid_reason)
+    return [f'localization: {reason}' for reason in reasons if reason is not None]
+
+
+def costmap_geometry_failure_reason(msg, check_origin=True):
+    m = msg.metadata
+    cell_count = m.size_x * m.size_y
+    if (msg.header.frame_id != 'odom'
+            or not 0 < cell_count <= 2_000_000
+            or len(msg.data) != cell_count):
+        return 'invalid local costmap geometry'
+    if check_origin:
+        p, q = m.origin.position, m.origin.orientation
+        if (not math.isfinite(m.resolution) or m.resolution <= 0
+                or not finite_values(p.x, p.y, q.x, q.y, q.z, q.w)
+                or max(abs(q.x), abs(q.y), abs(q.z), abs(abs(q.w)-1)) > 1e-5):
+            return 'invalid local costmap origin or resolution'
+    return None
+
+
+def costmap_failure_reasons(msg, received, stamp_ns, now, now_ns,
+                            timeout, check_origin=True):
+    reason = costmap_geometry_failure_reason(msg, check_origin)
+    if reason is not None:
+        return [reason]
+    reasons = [
+        reception_failure_reason(received, now, timeout),
+        timestamp_failure_reason(stamp_ns, now_ns, timeout),
+    ]
+    return [f'local costmap: {reason}' for reason in reasons if reason is not None]
+
+
+def source_age_warning_reason(name, stamp_ns, now_ns, warning_age):
+    if stamp_ns is None:
+        return None
+    age = timestamp_age_sec(stamp_ns, now_ns)
+    if 0.0 <= age <= warning_age:
+        return None
+    return (
+        f'{name}: source age warning '
+        f'(age={age:.3f}s, limit={warning_age:.3f}s)'
+    )

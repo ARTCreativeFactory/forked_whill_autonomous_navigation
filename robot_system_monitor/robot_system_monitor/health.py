@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import math
 import time
-from .abnormality_detection import (finite_values, timestamp_failure_reason, reception_failure_reason)
+from .abnormality_detection import (finite_values, timestamp_failure_reason, reception_failure_reason, diagnostic_level, alignment_status_failure_reason, localization_failure_reasons)
 from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
@@ -73,33 +73,23 @@ class LocalizationHealthGate:
             if status.name != 'lidar_localization_ros2/alignment':
                 continue
             values = {item.key: item.value for item in status.values}
-            self.valid = (
-                diagnostic_level(status) == 0 and status.message == 'ok'
-                and values.get('has_converged') == 'true'
-                and values.get('map_received') == 'true'
-                and values.get('initialpose_received') == 'true')
-            self.invalid_reason = (
-                f'level={diagnostic_level(status)}, message={status.message!r}, '
-                f'has_converged={values.get("has_converged", "missing")}, '
-                f'map_received={values.get("map_received", "missing")}, '
-                f'initialpose_received={values.get("initialpose_received", "missing")}')
+            reason = alignment_status_failure_reason(status)
+            self.valid = reason is None
+            self.invalid_reason = reason or ''
             self.last_received = time.monotonic()
             self.last_stamp = Time.from_msg(msg.header.stamp).nanoseconds
             return
 
     def failure_reasons(self):
-        if self.last_received is None:
-            return ['localization: /alignment_status alignment not received']
-        reasons = []
-        age = time.monotonic() - self.last_received
-        if age > self.timeout:
-            reasons.append(f'localization: diagnostics stale (age={age:.3f}s, limit={self.timeout:.3f}s)')
-        source_age = (self.node.get_clock().now().nanoseconds - self.last_stamp)*1e-9
-        if self.last_stamp <= 0 or not 0 <= source_age <= self.timeout:
-            reasons.append(f'localization: source timestamp stale ({source_age:.3f}s)')
-        if not self.valid:
-            reasons.append(f'localization: {self.invalid_reason}')
-        return reasons
+        return localization_failure_reasons(
+            self.last_received,
+            self.last_stamp,
+            self.valid,
+            self.invalid_reason,
+            time.monotonic(),
+            self.node.get_clock().now().nanoseconds,
+            self.timeout,
+        )
 
     def healthy(self):
         return not self.failure_reasons()

@@ -11,11 +11,12 @@ from rclpy.time import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import Costmap
 from sensor_msgs.msg import PointCloud2
-from robot_system_monitor.health import (UrgHealthGate, RobotMotionMonitor, WhillMotionMonitor, StampedInputGate, localization_input_gates,)
+from robot_system_monitor.health import UrgHealthGate, RobotMotionMonitor, WhillMotionMonitor, StampedInputGate, localization_input_gates
 from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
 from robot_system_monitor.safety_policy import SafetyPolicy, GateAssessment
 from robot_system_monitor.timing_parameters import declare_seconds
 from robot_system_monitor.localization_safety import LocalizationSafetyGate, BridgeLimits
+from robot_system_monitor.abnormality_detection import costmap_failure_reasons, source_age_warning_reason
 
 
 class CostmapHealthGate:
@@ -31,17 +32,14 @@ class CostmapHealthGate:
         if self.latest is None:
             return ['local costmap not received']
         received, msg = self.latest
-        m = msg.metadata
-        p, q = m.origin.position, m.origin.orientation
-        if (msg.header.frame_id != 'odom' or not 0 < m.size_x*m.size_y <= 2_000_000
-                or len(msg.data) != m.size_x*m.size_y or not math.isfinite(m.resolution)
-                or m.resolution <= 0 or not all(math.isfinite(v) for v in (p.x, p.y, q.x, q.y, q.z, q.w))
-                or max(abs(q.x), abs(q.y), abs(q.z), abs(abs(q.w)-1)) > 1e-5):
-            return ['invalid local costmap geometry']
-        source_age = (self.node.get_clock().now().nanoseconds - Time.from_msg(msg.header.stamp).nanoseconds) * 1e-9
-        if time.monotonic()-received > self.timeout or not 0 <= source_age <= self.timeout:
-            return [f'local costmap stale (source={source_age:.3f}s)']
-        return []
+        return costmap_failure_reasons(
+            msg,
+            received,
+            Time.from_msg(msg.header.stamp).nanoseconds,
+            time.monotonic(),
+            self.node.get_clock().now().nanoseconds,
+            self.timeout,
+        )
 
 
 class SourceAgeWarningGate:
@@ -53,13 +51,14 @@ class SourceAgeWarningGate:
         self.stop_on_warning = stop_on_warning
 
     def assess(self):
-        stamp = self.get_stamp()
-        if stamp is None:
+        reason = source_age_warning_reason(
+            self.name,
+            self.get_stamp(),
+            self.node.get_clock().now().nanoseconds,
+            self.warning_age,
+        )
+        if reason is None:
             return GateAssessment(())
-        age = (self.node.get_clock().now().nanoseconds - stamp) * 1e-9
-        if 0 <= age <= self.warning_age:
-            return GateAssessment(())
-        reason = f'{self.name}: source age warning ({age:.3f}s)'
         if self.stop_on_warning:
             return GateAssessment((reason,))
         return GateAssessment((), (reason,))
