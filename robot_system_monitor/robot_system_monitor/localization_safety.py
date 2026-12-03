@@ -13,6 +13,7 @@ from .abnormality_detection import (
     OdomSample,
     age_reasons,
     GateAssessment,
+    timestamp_age_sec,
     bridge_alignment_failure_reason,
     bridge_odometry_failure_reason,
     bridge_tf_failure_reason,

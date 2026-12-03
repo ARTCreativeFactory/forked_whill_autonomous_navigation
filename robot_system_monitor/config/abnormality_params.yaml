@@ -64,6 +64,7 @@ waypoint_route_runner:
     # Stop confirmation
     stop_stable_time_sec: 0.5
     stop_confirmation_timeout_sec: 5.0
+    stop_linear_speed_threshold_mps: 0.02
     stop_angular_speed_threshold_radps: 0.05
     stop_motor_speed_threshold_kmh: 0.072
     resume_ready_stable_time_sec: 0.5

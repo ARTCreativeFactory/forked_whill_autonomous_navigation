@@ -10,6 +10,7 @@ from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import SetParametersResult
 from std_srvs.srv import Trigger
 from robot_system_monitor.safety_client import SafetyClient
+from robot_system_monitor.timing_parameters import declare_required_float
 from robot_system_monitor.abnormality_detection import (
     velocity_command_failure_reason,
     velocity_command_is_valid,
@@ -27,23 +28,23 @@ class VelocityCommandManager(Node):
 
         self.declare_parameter('input_topic', '/cmd_vel')
         self.declare_parameter('output_topic', '/whill/controller/cmd_vel')
-        self.declare_parameter('command_timeout_sec', 0.4)
-        self.declare_parameter('safety_timeout_sec', 0.5)
+        self.timeout = declare_required_float(self, 'command_timeout_sec')
+        self.safety_timeout = declare_required_float(self, 'safety_timeout_sec')
+        self.route_timeout = declare_required_float(self, 'route_timeout_sec')
         self.declare_parameter('publish_frequency', 20.0)
         self.declare_parameter('max_forward_speed', 0.25)
         self.declare_parameter('max_reverse_speed', 0.15)
         self.declare_parameter('max_angular_speed', 0.5)
-        self.declare_parameter('route_speed_limit', float(self.get_parameter('max_forward_speed').value))
+        self.declare_parameter(
+            'route_speed_limit',
+            float(self.get_parameter('max_forward_speed').value),
+        )
         self.declare_parameter('route_hold', True)
         self.declare_parameter('require_route_control', True)
-        self.declare_parameter('route_timeout_sec', 1.0)
         self.declare_parameter('route_session', '')
         self.declare_parameter('route_sequence', -1)
-
         input_topic = self.get_parameter('input_topic').value
         output_topic = self.get_parameter('output_topic').value
-
-        self.timeout = float(self.get_parameter('command_timeout_sec').value)
         frequency = float(self.get_parameter('publish_frequency').value)
         self.max_forward = float(self.get_parameter('max_forward_speed').value)
         self.max_reverse = float(self.get_parameter('max_reverse_speed').value)
@@ -70,10 +71,6 @@ class VelocityCommandManager(Node):
         self.last_command = None
 
         self.require_route_control = self.get_parameter('require_route_control').value
-        self.route_timeout = float(self.get_parameter('route_timeout_sec').value)
-
-        if not math.isfinite(self.route_timeout) or self.route_timeout <= 0.0:
-            raise ValueError('Invalid route timeout')
 
         if (self.get_parameter('route_session').value != ''
                 or self.get_parameter('route_sequence').value != -1):
@@ -96,7 +93,7 @@ class VelocityCommandManager(Node):
             10,
         )
         # All modes use the centrally evaluated safety heartbeat.
-        self.safety = SafetyClient(self, float(self.get_parameter('safety_timeout_sec').value))
+        self.safety = SafetyClient(self, self.safety_timeout)
         self.safety_ack_service = self.create_service(
             Trigger, '/velocity_command_manager/acknowledge_safety', self.on_safety_ack)
         if not self.get_parameter('route_hold').value:

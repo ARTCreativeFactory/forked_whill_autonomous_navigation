@@ -13,7 +13,7 @@ from nav2_msgs.msg import Costmap
 from sensor_msgs.msg import PointCloud2
 from robot_system_monitor.health import UrgHealthGate, RobotMotionMonitor, WhillMotionMonitor, StampedInputGate, localization_input_gates
 from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
-from robot_system_monitor.timing_parameters import declare_seconds
+from robot_system_monitor.timing_parameters import declare_required_float, declare_required_bool
 from robot_system_monitor.localization_safety import LocalizationSafetyGate
 from robot_system_monitor.abnormality_detection import (
     SafetyPolicy,
@@ -79,29 +79,34 @@ class NavigationSafetyController(Node):
         self.last_state = None
         sensor_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                                 reliability=ReliabilityPolicy.BEST_EFFORT)
-        urg_diagnostic_timeout = declare_seconds(self, 'urg_diagnostic_timeout_sec', 1.5)
-        odom_timeout = declare_seconds(self, 'odom_timeout_sec', 0.5)
-        whill_state_timeout = declare_seconds(self, 'whill_state_timeout_sec', 0.2)
-        imu_timeout = declare_seconds(self, 'imu_timeout_sec', 0.2)
-        wheel_odom_timeout = declare_seconds(self, 'wheel_odom_timeout_sec', 0.2)
-        wheel_diagnostic_timeout = declare_seconds(self, 'wheel_diagnostic_timeout_sec', 0.3)
-        filtered_imu_timeout = declare_seconds(self, 'filtered_imu_timeout_sec', 0.2)
-        obstacle_timeout = declare_seconds(self, 'obstacle_timeout_sec', 0.8)
-        costmap_timeout = declare_seconds(self, 'costmap_timeout_sec', 0.8)
-        bridge_odom_max_gap = declare_seconds(self, 'bridge_odom_max_gap_sec', 0.2)
-        bridge_tf_timeout = declare_seconds(self, 'bridge_tf_timeout_sec', 0.5)
+        urg_diagnostic_timeout = declare_required_float(self, 'urg_diagnostic_timeout_sec')
+        odom_timeout = declare_required_float(self, 'odom_timeout_sec')
+        whill_state_timeout = declare_required_float(self, 'whill_state_timeout_sec')
+        imu_timeout = declare_required_float(self, 'imu_timeout_sec')
+        wheel_odom_timeout = declare_required_float(self, 'wheel_odom_timeout_sec')
+        wheel_diagnostic_timeout = declare_required_float(self, 'wheel_diagnostic_timeout_sec')
+        filtered_imu_timeout = declare_required_float(self, 'filtered_imu_timeout_sec')
+        obstacle_timeout = declare_required_float(self, 'obstacle_timeout_sec')
+        costmap_timeout = declare_required_float(self, 'costmap_timeout_sec')
+        bridge_odom_max_gap = declare_required_float(self, 'bridge_odom_max_gap_sec')
+        bridge_tf_timeout = declare_required_float(self, 'bridge_tf_timeout_sec')
         obstacles = tuple(StampedInputGate(self, PointCloud2, topic,
             lambda msg, frame=frame: None if msg.header.frame_id == frame else 'unexpected obstacle frame',
             timeout=obstacle_timeout, qos=sensor_qos) for topic, frame in (
                 ('/ouster/obstacles', 'os_lidar'), ('/urg_front/obstacles', 'laser_front'),
                 ('/urg_left/obstacles', 'base_footprint'), ('/urg_right/obstacles', 'base_footprint')))
-        localization_timeout = float(self.declare_parameter('localization_stop_timeout_sec', 1.5).value)
-        if not math.isfinite(localization_timeout) or localization_timeout <= 0:
-            raise ValueError('Invalid localization stop timeout')
-        bridge_enabled = self.declare_parameter('allow_ekf_localization_bridge', False).value
-        budget_values = [float(self.declare_parameter(name, 0.0).value) for name in (
-            'bridge_max_age_sec', 'bridge_max_distance_m', 'bridge_max_rotation_rad',
-            'bridge_max_xy_std_m', 'bridge_max_yaw_std_rad')]
+        localization_timeout = declare_required_float(self, 'localization_stop_timeout_sec')
+        bridge_enabled = declare_required_bool(self, 'allow_ekf_localization_bridge')
+        budget_values = [
+            declare_required_float(self, name, allow_zero=True)
+            for name in (
+                'bridge_max_age_sec',
+                'bridge_max_distance_m',
+                'bridge_max_rotation_rad',
+                'bridge_max_xy_std_m',
+                'bridge_max_yaw_std_rad',
+            )
+        ]
         limits = None
         if bridge_enabled:
             if self.mode != 'ekf':
@@ -124,12 +129,8 @@ class NavigationSafetyController(Node):
             filtered_imu_timeout=filtered_imu_timeout,
         )
         def warning_gate(group, name, get_stamp, default_age, hard_timeout):
-            age = declare_seconds(
-                self, f'{group}_warning_age_sec', default_age,
-            )
-            stop = self.declare_parameter(
-                f'stop_on_{group}_warning', False,
-            ).value
+            age = declare_required_float(self, f'{group}_warning_age_sec')
+            stop = declare_required_bool(self, f'stop_on_{group}_warning')
             if age >= hard_timeout:
                 raise ValueError(
                     f'{group}: warning age must be below safety timeout'
@@ -140,19 +141,19 @@ class NavigationSafetyController(Node):
         localization_warning = warning_gate(
             'localization', '/alignment_status',
             lambda: localization.last_stamp,
-            0.3, localization_timeout,
+            localization_timeout,
         )
         odometry_warning = warning_gate(
             'odometry', '/odom_nav',
             lambda: odometry.last_stamp,
-            0.35, odom_timeout,
+            odom_timeout,
         )
-        obstacle_warning_age = declare_seconds(
-            self, 'obstacle_warning_age_sec', 0.4,
+        obstacle_warning_age = declare_required_float(
+            self, 'obstacle_warning_age_sec',
         )
-        stop_on_obstacle_warning = self.declare_parameter(
-            'stop_on_obstacle_warning', False,
-        ).value
+        stop_on_obstacle_warning = declare_required_bool(
+            self, 'stop_on_obstacle_warning',
+        )
         if obstacle_warning_age >= obstacle_timeout:
             raise ValueError('Invalid obstacle warning age')
         obstacle_warnings = tuple(
@@ -168,7 +169,7 @@ class NavigationSafetyController(Node):
             lambda: Time.from_msg(
                 costmap.latest[1].header.stamp
             ).nanoseconds if costmap.latest is not None else None,
-            0.65, costmap_timeout,
+            costmap_timeout,
         )
         self.policy = SafetyPolicy((
             localization,

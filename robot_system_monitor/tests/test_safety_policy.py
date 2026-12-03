@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from robot_system_monitor.safety_policy import SafetyPolicy
+from robot_system_monitor.abnormality_detection import SafetyPolicy
 
 
 class FakeGate:
