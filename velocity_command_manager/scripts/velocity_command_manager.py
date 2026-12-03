@@ -126,8 +126,7 @@ class VelocityCommandManager(Node):
         )
 
     def on_command(self, msg):
-        if (self.get_parameter('route_hold').value
-                or not self.route_control_valid()):
+        if self.get_parameter('route_hold').value or not self.route_control_valid():
             self.last_command = None
             self.last_received = None
             return

@@ -1,7 +1,10 @@
 """Fail-closed safety heartbeat consumer, shared by Runner and Watchdog."""
 import math
 import time
-
+from .abnormality_detection import (
+    parse_safety_heartbeat,
+    safety_heartbeat_failure_reasons,
+)
 from diagnostic_msgs.msg import DiagnosticArray
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.time import Time
@@ -34,39 +37,24 @@ class SafetyClient:
         if self.armed and self.raw_reasons():
             self.latched = True
         try:
-            if len(msg.status) != 1 or msg.status[0].name != STATUS:
-                raise ValueError('unexpected safety status')
-            status = msg.status[0]
-            values = {v.key: v.value for v in status.values}
             stamp = Time.from_msg(msg.header.stamp).nanoseconds
-            age = (self.node.get_clock().now().nanoseconds - stamp) * 1e-9
-            if stamp <= 0 or not 0 <= age <= self.timeout:
-                raise ValueError('stale safety heartbeat stamp')
-            epoch, generation = values['epoch'], int(values['fault_generation'])
-            sequence = int(values['sequence'])
-            if not epoch or generation < 0 or sequence < 0:
-                raise ValueError('invalid safety heartbeat identity')
-            token = (epoch, generation)
-            if self.token is not None and epoch == self.token[0]:
-                if sequence <= self.sequence or generation < self.token[1]:
-                    raise ValueError('replayed safety heartbeat')
-            if self.mode is not None and values['localization_mode'] != self.mode:
-                raise ValueError('localization mode mismatch')
-            if self.require_ekf_3d and values['ekf_3d'] != 'true':
-                raise ValueError('3-D EKF monitoring is not enabled')
-            level = status.level
-            if isinstance(level, bytes):
-                level = int.from_bytes(level, 'little')
-            permitted = level == 0 and status.message == 'ok'
-            state = values.get('safety_state', 'normal' if permitted else 'unsafe')
-            if state not in ('normal', 'degraded', 'unsafe') or permitted != (state != 'unsafe'):
-                raise ValueError('inconsistent safety state')
+            state, token, sequence, level, error = parse_safety_heartbeat(
+                msg.status,
+                STATUS,
+                stamp,
+                self.node.get_clock().now().nanoseconds,
+                self.timeout,
+                self.token,
+                self.sequence,
+                self.mode,
+                self.require_ekf_3d,
+            )
             self.state = state
             if self.armed and (token != self.token or level != 0):
                 self.latched = True
             self.received, self.stamp = time.monotonic(), stamp
             self.token, self.sequence = token, sequence
-            self.error = None if level == 0 and status.message == 'ok' else status.message or 'unhealthy'
+            self.error = error
             if self.armed and self.error:
                 self.latched = True
         except (KeyError, ValueError, TypeError, OverflowError) as error:
@@ -75,16 +63,14 @@ class SafetyClient:
                 self.latched = True
 
     def raw_reasons(self):
-        reasons = []
-        if self.error:
-            reasons.append('safety: ' + self.error)
-        if self.received is None or self.stamp is None:
-            return reasons or ['safety: heartbeat not received']
-        age = time.monotonic() - self.received
-        source_age = (self.node.get_clock().now().nanoseconds - self.stamp) * 1e-9
-        if age > self.timeout or not 0 <= source_age <= self.timeout:
-            reasons.append(f'safety: heartbeat stale (receive={age:.3f}s, source={source_age:.3f}s)')
-        return reasons
+        return safety_heartbeat_failure_reasons(
+            self.error,
+            self.received,
+            self.stamp,
+            time.monotonic(),
+            self.node.get_clock().now().nanoseconds,
+            self.timeout,
+        )
 
     def failure_reasons(self):
         reasons = self.raw_reasons()

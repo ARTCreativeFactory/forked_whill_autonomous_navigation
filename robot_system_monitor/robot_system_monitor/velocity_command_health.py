@@ -69,6 +69,19 @@ class VelocityCommandHealth:
                     {'status_age_sec': status_age},
                 ),
             ]
+        if self.status_error or self.status is None:
+            return [
+                diagnostic(
+                    'velocity_command', ERROR,
+                    self.status_error or 'invalid manager status',
+                    {},
+                ),
+                diagnostic(
+                    'route_control', ERROR,
+                    'invalid manager status',
+                    {},
+                ),
+            ]
         data = self.status
         hold = data['route_hold']
         route_valid, safety_valid = data['route_valid'], data['localization_valid']

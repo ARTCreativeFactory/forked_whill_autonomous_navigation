@@ -1,4 +1,6 @@
 import math
+from collections import deque
+from dataclasses import dataclass
 
 NSEC_PER_SEC = 1_000_000_000
 
@@ -409,3 +411,263 @@ def service_response_timeout_reason(sent_at, now, timeout):
     if reception_failure_reason(sent_at, now, timeout) is not None:
         return 'Watchdog response timeout'
     return None
+
+
+@dataclass(frozen=True)
+class GateAssessment:
+    reasons: tuple
+    warnings: tuple = ()
+
+
+@dataclass(frozen=True)
+class SafetyDecision:
+    reasons: tuple
+    fault_generation: int
+    warnings: tuple = ()
+
+    @property
+    def permitted(self):
+        return not self.reasons
+
+    @property
+    def state(self):
+        return 'unsafe' if self.reasons else 'degraded' if self.warnings else 'normal'
+
+
+class SafetyPolicy:
+    def __init__(self, gates):
+        self.gates = tuple(gates)
+        if not self.gates:
+            raise ValueError('At least one safety gate is required')
+        self.generation = 0
+        self.was_permitted = True
+
+    def evaluate(self):
+        assessments = [gate.assess() if callable(getattr(gate, 'assess', None))
+                       else GateAssessment(tuple(gate.failure_reasons())) for gate in self.gates]
+        reasons = tuple(reason for item in assessments for reason in item.reasons)
+        warnings = tuple(warning for item in assessments for warning in item.warnings)
+        permitted = not reasons
+        if self.was_permitted and not permitted:
+            self.generation += 1
+        self.was_permitted = permitted
+        return SafetyDecision(reasons, self.generation, warnings)
+
+
+@dataclass(frozen=True)
+class BridgeLimits:
+    max_age_sec: float
+    max_distance_m: float
+    max_rotation_rad: float
+    max_xy_std_m: float
+    max_yaw_std_rad: float
+
+    def __post_init__(self):
+        if not all(math.isfinite(x) and x > 0 for x in vars(self).values()):
+            raise ValueError('All enabled bridge limits must be finite and positive')
+        if self.max_age_sec > 60.0:
+            raise ValueError('Bridge history supports at most 60 seconds')
+
+
+@dataclass(frozen=True)
+class OdomSample:
+    stamp_ns: int
+    received: float
+    xyz: tuple
+    quat: tuple
+    xy_std: float
+    yaw_std: float
+
+
+class OdomHistory:
+    def __init__(self, limits, max_gap=0.2):
+        self.limits = limits
+        self.max_gap = max_gap
+        self.samples = deque(maxlen=5000)
+
+    def clear(self):
+        self.samples.clear()
+
+    def add(self, sample):
+        values = (*sample.xyz, *sample.quat, sample.received, sample.xy_std, sample.yaw_std)
+        norm = math.hypot(*sample.quat)
+        if (sample.stamp_ns <= 0 or not all(math.isfinite(v) for v in values)
+                or abs(norm - 1.0) > 0.02 or min(sample.xy_std, sample.yaw_std) <= 0):
+            self.clear()
+            return False
+        if self.samples:
+            last = self.samples[-1]
+            dt = (sample.stamp_ns - last.stamp_ns) * 1e-9
+            dr = sample.received - last.received
+            if not 0 < dt <= self.max_gap or not 0 <= dr <= self.max_gap:
+                self.clear()
+        self.samples.append(sample)
+        cutoff = sample.stamp_ns - int((self.limits.max_age_sec + self.max_gap) * 1e9)
+        while len(self.samples) > 1 and self.samples[1].stamp_ns < cutoff:
+            self.samples.popleft()
+        return True
+
+    def check(self, anchor_ns, now_ns, now):
+        """Use all segments from the sample preceding the anchor (conservative overlap)."""
+        samples = list(self.samples)
+        if not samples or not samples[0].stamp_ns <= anchor_ns <= samples[-1].stamp_ns:
+            return ['bridge: no continuous odometry history covering last fresh match']
+        latest = samples[-1]
+        if (not 0 <= (now_ns - latest.stamp_ns) * 1e-9 <= self.max_gap
+                or not 0 <= now - latest.received <= self.max_gap):
+            return ['bridge: recent odometry sample unavailable']
+        start = max(i for i, s in enumerate(samples) if s.stamp_ns <= anchor_ns)
+        used = samples[start:]
+        if any(s.xy_std > self.limits.max_xy_std_m or s.yaw_std > self.limits.max_yaw_std_rad for s in used):
+            return ['bridge: odometry covariance budget exceeded']
+        distance, rotation = 0.0, 0.0
+        for a, b in zip(used, used[1:]):
+            distance += math.dist(a.xyz, b.xyz)
+            dot = abs(sum(x*y for x, y in zip(a.quat, b.quat))) / (math.hypot(*a.quat)*math.hypot(*b.quat))
+            rotation += 2.0 * math.acos(min(1.0, dot))
+        reasons = []
+        if distance > self.limits.max_distance_m:
+            reasons.append(f'bridge: accumulated distance {distance:.3f} m exceeds budget')
+        if rotation > self.limits.max_rotation_rad:
+            reasons.append(f'bridge: accumulated rotation {rotation:.3f} rad exceeds budget')
+        return reasons
+
+
+def age_reasons(anchor_ns, anchor_monotonic, anchor_age, now_ns, now, limits):
+    source_age = (now_ns - anchor_ns) * 1e-9
+    elapsed = now - anchor_monotonic
+    if not 0 <= source_age <= limits.max_age_sec or not 0 <= elapsed or anchor_age + elapsed > limits.max_age_sec:
+        return ['bridge: last fresh localization exceeds time budget or clock invalid']
+    return []
+
+
+def parse_safety_heartbeat(statuses, expected_name, stamp, now_ns,
+                           timeout, previous_token, previous_sequence,
+                           mode, require_ekf_3d):
+
+    if len(statuses) != 1 or statuses[0].name != expected_name:
+        raise ValueError('unexpected safety status')
+
+    status = statuses[0]
+    values = {v.key: v.value for v in status.values}
+
+    reason = timestamp_failure_reason(stamp, now_ns, timeout)
+    if reason is not None:
+        raise ValueError(f'stale safety heartbeat stamp: {reason}')
+
+    epoch = values['epoch']
+    generation = int(values['fault_generation'])
+    sequence = int(values['sequence'])
+
+    if not epoch or generation < 0 or sequence < 0:
+        raise ValueError('invalid safety heartbeat identity')
+
+    token = (epoch, generation)
+
+    if previous_token is not None and epoch == previous_token[0]:
+        if sequence <= previous_sequence or generation < previous_token[1]:
+            raise ValueError('replayed safety heartbeat')
+
+    if mode is not None and values['localization_mode'] != mode:
+        raise ValueError('localization mode mismatch')
+
+    if require_ekf_3d and values['ekf_3d'] != 'true':
+        raise ValueError('3-D EKF monitoring is not enabled')
+
+    level = diagnostic_level(status)
+    permitted = level == 0 and status.message == 'ok'
+
+    state = values.get(
+        'safety_state', 'normal' if permitted else 'unsafe',
+    )
+
+    if state not in ('normal', 'degraded', 'unsafe') or permitted != (state != 'unsafe'):
+        raise ValueError('inconsistent safety state')
+
+    error = None if permitted else status.message or 'unhealthy'
+
+    return state, token, sequence, level, error
+
+
+def safety_heartbeat_failure_reasons(error, received, stamp,
+                                     now, now_ns, timeout):
+    reasons = []
+
+    if error:
+        reasons.append(f'safety: {error}')
+
+    if received is None or stamp is None:
+        return reasons or ['safety: heartbeat not received']
+
+    checks = [
+        reception_failure_reason(received, now, timeout),
+        timestamp_failure_reason(stamp, now_ns, timeout),
+    ]
+
+    reasons.extend(f'safety: {r}' for r in checks if r is not None)
+
+    return reasons
+
+
+def bridge_alignment_failure_reason(statuses, stamp,
+                                    reset_stamp, previous_stamp):
+    count = sum(
+        s.name == 'lidar_localization_ros2/alignment'
+        for s in statuses
+    )
+
+    if (count != 1
+            or stamp is None
+            or stamp <= reset_stamp
+            or (previous_stamp is not None and stamp <= previous_stamp)):
+        return 'invalid or non-advancing alignment timestamp/status'
+
+    return None
+
+
+def bridge_odometry_failure_reason(msg, stamp, now_ns, max_gap):
+    cov = msg.pose.covariance
+
+    xx, xy, yx, yy, yaw = cov[0], cov[1], cov[6], cov[7], cov[35]
+
+    if msg.header.frame_id != 'odom' or msg.child_frame_id != 'base_link':
+        return 'bridge: unexpected odometry frames'
+
+    reason = timestamp_failure_reason(stamp, now_ns, max_gap)
+    if reason is not None:
+        return f'bridge: {reason}'
+
+    if (not finite_values(*cov)
+            or min(xx, yy, yaw) <= 0
+            or abs(xy - yx) > 1e-8
+            or xy*xy > xx*yy):
+        return 'bridge: invalid odometry covariance'
+
+    return None
+
+
+def bridge_tf_failure_reason(tf, stamp, now_ns, timeout,
+                             quaternion_tolerance=0.02):
+    p, q = tf.transform.translation, tf.transform.rotation
+
+    reason = timestamp_failure_reason(stamp, now_ns, timeout)
+    if reason is not None:
+        return reason
+
+    if (not finite_values(p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+            or abs(math.hypot(q.x, q.y, q.z, q.w) - 1.0) > quaternion_tolerance):
+        return 'invalid transform geometry'
+
+    return None
+
+
+def bridge_anchor_is_valid(valid, anchor, last_stamp, last_received,
+                           now, now_ns):
+    return (
+        valid
+        and anchor is not None
+        and last_stamp is not None
+        and 0 < last_stamp <= now_ns
+        and last_received is not None
+        and now >= last_received
+    )

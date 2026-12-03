@@ -52,7 +52,7 @@ class UrgHealthGate:
             if status.name in ('urg_obstacle_filter/left', 'urg_obstacle_filter/right')
         }
 
-     def failure_reasons(self):
+    def failure_reasons(self):
         return urg_failure_reasons(
             self.statuses,
             self.last_at,
@@ -172,7 +172,6 @@ class WheelOdometryHealthGate:
         self.timeout, self.diagnostic_timeout = timeout, diagnostic_timeout
         self.last_received = self.last_stamp = None
         self.invalid_reason = 'diagnostics not received'
-        self.odom = StampedInputGate(node, Odometry, '/wheel_odom', validate, timeout)
         self.odom = StampedInputGate(node, Odometry, '/wheel_odom', wheel_twist_failure_reason, timeout)
         self.subscription = node.create_subscription(
             DiagnosticArray, '/wheel_odometry/diagnostics', self.callback, 10)
