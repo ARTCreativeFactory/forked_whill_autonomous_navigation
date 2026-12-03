@@ -6,6 +6,7 @@ waypoint_route_runner:
     safety_heartbeat_timeout_sec: 0.5
     odom_timeout_sec: 0.5
     whill_state_timeout_sec: 0.2
+    whill_fault_grace_sec: 5.0
 
     # Stop and resume [s]
     stop_stable_time_sec: 0.5
