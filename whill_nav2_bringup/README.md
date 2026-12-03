@@ -8,7 +8,6 @@ ros2 launch whill_nav2_bringup autonomous_navigation.launch.py \
   localization_mode:=slam \
   prior_2d_map:=/path/to/map.yaml \
   prior_3d_map:=/path/to/map.ply \
-  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml" \
   enable_web_monitor:=true \
   web_monitor_route_yaml:="$HOME/data/selab/nav2_map_csf/waypoints.yaml" \
   web_monitor_enable_costmap:=true  
@@ -20,7 +19,6 @@ ros2 launch whill_nav2_bringup autonomous_navigation.launch.py \
   localization_mode:=ekf \
   prior_2d_map:=/path/to/map.yaml \
   prior_3d_map:=/path/to/map.ply \
-  velocity_command_manager_params_file:="$(ros2 pkg prefix --share velocity_command_manager)/config/velocity_command_manager_params.yaml" \
   enable_web_monitor:=true \
   web_monitor_route_yaml:="$HOME/data/selab/nav2_map_csf/waypoints.yaml" \
   web_monitor_enable_costmap:=true  
@@ -42,10 +40,6 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --enable-route-recovery \
   --localization-mode slam \
   --initial-speed-limit 0.25 \
-  --control-point-tolerance 0.25 \
-  --path-resolution 0.10 \
-  --recovery-attempts 2 \
-  --max-consecutive-skips 3 \
   --max-goal-time 600.0
 ```
 
@@ -59,10 +53,6 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --enable-route-recovery \
   --localization-mode ekf \
   --ekf-3d \
-  --initial-speed-limit 0.15 \
-  --control-point-tolerance 0.25 \
-  --path-resolution 0.10 \
-  --recovery-attempts 2 \
-  --max-consecutive-skips 3 \
+  --initial-speed-limit 0.25 \
   --max-goal-time 600.0
 ```

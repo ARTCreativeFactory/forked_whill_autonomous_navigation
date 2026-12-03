@@ -23,7 +23,7 @@ ros2 run lidar_localization_ros2 lidar_localization_node \
   -p enable_timer_publishing:=true \
   -p pose_publish_frequency:=20.0 \
   -p publish_bridge_pose_when_lost:=true \
-  -r /cloud:=/cloud_registered 
+  -r /cloud:=/ouster/points 
 ```
 
 Lifecycle

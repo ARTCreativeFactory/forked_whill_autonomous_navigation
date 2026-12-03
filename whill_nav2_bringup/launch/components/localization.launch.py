@@ -2,7 +2,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import LaunchConfigurationEquals
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -44,11 +44,7 @@ def generate_launch_description():
         launch_arguments={
             'use_sim_time': LaunchConfiguration('use_sim_time'),
             'prior_3d_map': LaunchConfiguration('prior_3d_map'),
-            'cloud_topic': PythonExpression([
-                "'/ouster/points' if '",
-                LaunchConfiguration('localization_mode'),
-                "' == 'ekf' else '/cloud_registered'",
-            ]),
+            'cloud_topic': '/ouster/points',
         }.items(),
     )
 

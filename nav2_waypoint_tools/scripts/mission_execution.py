@@ -24,18 +24,6 @@ def build_mission(nav, guard, gate, motion, manager, route, args):
         )
         current = target
         guard.spin(gate, motion, manager)
-    last_spin = time.monotonic()
-
-    def tick():
-        nonlocal last_spin
-        if time.monotonic() - last_spin >= 0.05:
-            guard.spin(gate, motion, manager)
-            last_spin = time.monotonic()
-
-    verify_static_path(
-        segments, guard.static_grid, guard.footprint,
-        0.0, on_sample=tick,
-    )
     guard.check_hold(gate, motion, manager)
     return sections(route.waypoints, segments)
 

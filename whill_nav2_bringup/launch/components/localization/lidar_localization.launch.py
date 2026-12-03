@@ -76,7 +76,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'cloud_topic',
-            default_value='/cloud_registered',
+            default_value='/ouster/points',
         ),
 
         lidar_localization,
