@@ -3,6 +3,9 @@ waypoint_route_runner:
     # Startup-only timing parameters [s]. Original defaults retained.
     safety_heartbeat_timeout_sec: 0.5
     odom_timeout_sec: 0.5
+    wheel_odom_timeout_sec: 0.2
+    wheel_diagnostic_timeout_sec: 0.3
+    wheel_fault_grace_sec: 5.0
     urg_diagnostic_timeout_sec: 1.5
     stop_stable_time_sec: 0.5
     startup_health_timeout_sec: 10.0

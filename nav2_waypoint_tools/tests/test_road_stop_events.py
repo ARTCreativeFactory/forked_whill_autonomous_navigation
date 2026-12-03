@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import math
 
 import yaml
 
@@ -10,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from mission_route import sections  # noqa: E402
 from road_stop_events import (  # noqa: E402
     CommandSequenceGuard,
+    SustainedFault,
     is_operator_release_key,
     load_road_stop_events,
 )
@@ -135,6 +137,20 @@ class RoadStopEventsTest(unittest.TestCase):
         for value in (b'g', b'\n', b'\x1b', b'', ' '):
             with self.subTest(value=value):
                 self.assertFalse(is_operator_release_key(value))
+
+    def test_wheel_fault_becomes_sustained_and_recovers(self):
+        fault = SustainedFault(5.0)
+        self.assertEqual(fault.update(True, now=10.0), (False, False))
+        self.assertEqual(fault.update(True, now=14.999), (False, False))
+        self.assertEqual(fault.update(True, now=15.0), (True, False))
+        self.assertEqual(fault.update(True, now=20.0), (False, False))
+        self.assertEqual(fault.update(False, now=20.1), (False, True))
+        self.assertEqual(fault.update(False, now=20.2), (False, False))
+
+    def test_wheel_fault_grace_must_be_positive(self):
+        for value in (0.0, -1.0, math.inf, math.nan):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                SustainedFault(value)
 
 
 if __name__ == '__main__':

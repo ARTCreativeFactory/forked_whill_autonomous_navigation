@@ -20,6 +20,9 @@ class FakeNode:
     now_ns = 10_000_000_000
 
     def create_subscription(self, *args):
+        if not hasattr(self, 'subscription_topics'):
+            self.subscription_topics = []
+        self.subscription_topics.append(args[1])
         return None
 
     def get_clock(self):
@@ -78,6 +81,12 @@ class HealthMonitorTests(unittest.TestCase):
         self.assertTrue(self.route.healthy())
         self.assertEqual(self.route.failure_reasons(), [])
         require_healthy(self.route, 'navigation')
+
+    def test_motion_monitor_accepts_wheel_odometry_topic(self):
+        wheel_motion = RobotMotionMonitor(self.node, topic='/wheel_odom')
+        self.assertEqual(wheel_motion.topic, '/wheel_odom')
+        self.assertEqual(self.node.subscription_topics[-1], '/wheel_odom')
+        self.assertIn('/wheel_odom', '; '.join(wheel_motion.failure_reasons()))
 
     def test_localization_failure_is_not_reported_as_urg_failure(self):
         self.make_healthy()

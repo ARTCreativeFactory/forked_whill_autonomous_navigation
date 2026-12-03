@@ -18,9 +18,17 @@ from rclpy.time import Time
 
 from navigation_interfaces.msg import StopControlCommand, StopEvent, StopTarget
 from navigation_interfaces.srv import AuthorizeStop, ConfirmStopResume
-from robot_system_monitor.health import WheelOdometryHealthGate
+from robot_system_monitor.health import (
+    RobotMotionMonitor,
+    WheelOdometryHealthGate,
+)
 
-from road_stop_events import CommandSequenceGuard, is_operator_release_key
+from road_stop_events import (
+    CommandSequenceGuard,
+    SustainedFault,
+    is_operator_release_key,
+)
+from route_timing import timing
 
 
 def _qos(transient=False):
@@ -54,7 +62,21 @@ class RoadStopClient:
         self.fault = None
         self.guard = CommandSequenceGuard(self.COMMAND_TIMEOUT)
         self.wheel_health = WheelOdometryHealthGate(
-            node, timeout=0.2, diagnostic_timeout=0.3
+            node,
+            timeout=timing(node, 'wheel_odom_timeout_sec'),
+            diagnostic_timeout=timing(
+                node, 'wheel_diagnostic_timeout_sec'
+            ),
+            require_pose=False,
+        )
+        self.wheel_motion = RobotMotionMonitor(
+            node,
+            timeout=timing(node, 'wheel_odom_timeout_sec'),
+            stable_time=timing(node, 'stop_stable_time_sec'),
+            topic='/wheel_odom',
+        )
+        self.wheel_fault = SustainedFault(
+            timing(node, 'wheel_fault_grace_sec')
         )
         self.publisher = node.create_publisher(
             StopTarget, '/road_stop/target', _qos(transient=True)
@@ -95,6 +117,8 @@ class RoadStopClient:
         self.hold_required = False
         self.resume_authorized = False
         self.fault = None
+        self.wheel_fault.update(False)
+        self.wheel_motion.reset_stop_confirmation()
         self._publish_target()
 
     def _publish_target(self):
@@ -205,16 +229,31 @@ class RoadStopClient:
             while rclpy.ok():
                 rclpy.spin_once(nav, timeout_sec=0.05)
                 manager.assert_healthy()
-                if not gate.healthy():
-                    raise RuntimeError(
-                        'Health failure during mandatory stop wait: '
-                        + '; '.join(gate.failure_reasons())
-                    )
-                wheel_reasons = self.wheel_health.failure_reasons()
+                wheel_reasons = (
+                    self.wheel_health.failure_reasons()
+                    + self.wheel_motion.failure_reasons()
+                )
+                newly_sustained, recovered = self.wheel_fault.update(
+                    bool(wheel_reasons)
+                )
                 if wheel_reasons:
-                    raise RuntimeError(
-                        'Wheel odometry failure during mandatory stop wait: '
-                        + '; '.join(wheel_reasons)
+                    # Authorization obtained from an earlier healthy sample is
+                    # no longer valid.  A fresh key press is required after
+                    # recovery and a new stable-stop interval.
+                    authorization_requested = False
+                    self.resume_authorized = False
+                    if newly_sustained:
+                        self.node.get_logger().error(
+                            'Wheel odometry fault persisted for '
+                            f'{self.wheel_fault.grace_sec:.1f}s; '
+                            'retaining mandatory road-stop HOLD: '
+                            + '; '.join(wheel_reasons)
+                        )
+                elif recovered:
+                    self.wheel_motion.reset_stop_confirmation()
+                    self.node.get_logger().info(
+                        'Wheel odometry recovered; restarting stop '
+                        'stability confirmation'
                     )
                 if self.fault is not None:
                     raise RuntimeError(self.fault)
@@ -234,9 +273,41 @@ class RoadStopClient:
                         raise RuntimeError('Operator terminal disconnected')
                     if (is_operator_release_key(key)
                             and not authorization_requested):
-                        self._request_authorization(nav)
-                        authorization_requested = True
-                if authorization_requested and self.resume_authorized:
+                        release_reasons = list(wheel_reasons)
+                        if not self.wheel_motion.stopped():
+                            release_reasons.append(
+                                '/wheel_odom stop is not stable'
+                            )
+                        release_reasons.extend(
+                            gate.safety.raw_reasons()
+                        )
+                        if release_reasons:
+                            self.node.get_logger().warning(
+                                'Ignoring road-stop release key: '
+                                + '; '.join(release_reasons)
+                            )
+                        else:
+                            # A stopped operator action is the explicit
+                            # acknowledgement required to clear a recovered
+                            # safety latch before asking Stop Controller.
+                            gate.safety.acknowledge()
+                            if gate.healthy():
+                                # Do not accept a delayed authorization event
+                                # belonging to a request made before a wheel
+                                # fault.  The controller must answer this
+                                # fresh operator request.
+                                self.resume_authorized = False
+                                self._request_authorization(nav)
+                                authorization_requested = True
+                            else:
+                                self.node.get_logger().warning(
+                                    'Ignoring road-stop release key: '
+                                    + '; '.join(gate.failure_reasons())
+                                )
+                if (authorization_requested and self.resume_authorized
+                        and not wheel_reasons
+                        and self.wheel_motion.stopped()
+                        and gate.healthy()):
                     break
                 if deadline is not None and time.monotonic() >= deadline:
                     raise RuntimeError('Mandatory road-stop resume timed out')

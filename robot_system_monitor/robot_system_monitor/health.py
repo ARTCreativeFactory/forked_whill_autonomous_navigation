@@ -251,16 +251,18 @@ class WheelOdometryHealthGate:
 
 class RobotMotionMonitor:
     def __init__(self, node, timeout=0.5, linear_threshold=0.02,
-                 angular_threshold=0.05, stable_time=0.5):
+                 angular_threshold=0.05, stable_time=0.5,
+                 topic='/odom_nav'):
         self.node = node
+        self.topic = topic
         self.timeout = timeout
         self.linear_threshold, self.angular_threshold = linear_threshold, angular_threshold
         self.stable_time = stable_time
         self.last_received = self.last_stamp = self.stationary_since = None
         self.linear_speed = self.angular_speed = math.inf
-        self.invalid_reason = '/odom_nav not received'
+        self.invalid_reason = f'{self.topic} not received'
         self.subscription = node.create_subscription(
-            Odometry, '/odom_nav', self.callback, qos_profile_sensor_data)
+            Odometry, self.topic, self.callback, qos_profile_sensor_data)
 
     def callback(self, msg):
         now = time.monotonic()
@@ -272,12 +274,13 @@ class RobotMotionMonitor:
         if (msg.child_frame_id != 'base_link' or not all(math.isfinite(v) for v in values)
                 or stamp <= 0):
             self.stationary_since = self.last_received = None
-            self.invalid_reason = (f'invalid /odom_nav (child_frame_id={msg.child_frame_id!r}, '
+            self.invalid_reason = (f'invalid {self.topic} (child_frame_id={msg.child_frame_id!r}, '
                                    f'stamp_ns={stamp}, velocity={values})')
             return
         if self.last_stamp is not None and stamp <= self.last_stamp:
             self.stationary_since = self.last_received = None
-            self.invalid_reason = f'/odom_nav timestamp did not advance (stamp_ns={stamp}, previous_ns={self.last_stamp})'
+            self.invalid_reason = (f'{self.topic} timestamp did not advance '
+                                   f'(stamp_ns={stamp}, previous_ns={self.last_stamp})')
             return
         if self.last_received is None or now - self.last_received > self.timeout:
             self.stationary_since = None
@@ -299,9 +302,10 @@ class RobotMotionMonitor:
         reasons = []
         received_age = time.monotonic() - self.last_received
         if received_age > self.timeout:
-            reasons.append(f'odometry: /odom_nav reception stale (age={received_age:.3f}s, limit={self.timeout:.3f}s)')
+            reasons.append(f'odometry: {self.topic} reception stale '
+                           f'(age={received_age:.3f}s, limit={self.timeout:.3f}s)')
         if not 0 <= age <= self.timeout:
-            reasons.append(f'odometry: /odom_nav source timestamp outside freshness window '
+            reasons.append(f'odometry: {self.topic} source timestamp outside freshness window '
                            f'(age={age:.3f}s, allowed=0..{self.timeout:.3f}s)')
         return reasons
 

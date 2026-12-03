@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import time
 import re
 
 import yaml
@@ -18,6 +19,32 @@ EVENT_TYPES = {
 def is_operator_release_key(value):
     """Temporary operator binding; replace after the assigned review."""
     return value == b' '
+
+
+class SustainedFault:
+    """Track a continuous fault without turning transient loss into release."""
+
+    def __init__(self, grace_sec):
+        if not math.isfinite(grace_sec) or grace_sec <= 0.0:
+            raise ValueError('Fault grace must be finite and positive')
+        self.grace_sec = grace_sec
+        self.since = None
+        self.sustained = False
+
+    def update(self, failed, now=None):
+        now = time.monotonic() if now is None else now
+        if not failed:
+            recovered = self.since is not None
+            self.since = None
+            self.sustained = False
+            return False, recovered
+        if self.since is None:
+            self.since = now
+        newly_sustained = (
+            not self.sustained and now - self.since >= self.grace_sec
+        )
+        self.sustained = self.sustained or newly_sustained
+        return newly_sustained, False
 
 
 def _point(value, field):
