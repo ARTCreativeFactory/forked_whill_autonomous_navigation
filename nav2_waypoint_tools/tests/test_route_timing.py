@@ -19,8 +19,21 @@ class FakeNode:
 
 
 def test_yaml_and_defaults_match():
-    path = Path(__file__).resolve().parents[1] / 'config/waypoint_route_runner.yaml'
-    assert yaml.safe_load(path.read_text())['waypoint_route_runner']['ros__parameters'] == DEFAULTS
+    root = Path(__file__).resolve().parents[2]
+    runner_path = root / 'nav2_waypoint_tools/config/waypoint_route_runner.yaml'
+    abnormality_path = root / 'robot_system_monitor/config/abnormality_params.yaml'
+    runner_params = yaml.safe_load(
+        runner_path.read_text()
+    )['waypoint_route_runner']['ros__parameters']
+    abnormality_params = yaml.safe_load(
+        abnormality_path.read_text()
+    )['waypoint_route_runner']['ros__parameters']
+    # Reject duplicated parameters.
+    assert not (runner_params.keys() & abnormality_params.keys())
+    params = {**runner_params, **abnormality_params}
+    # This parameter is declared separately by the Runner.
+    params.pop('stop_motor_speed_threshold_kmh')
+    assert params == DEFAULTS
 
 
 def test_override_and_defaults():

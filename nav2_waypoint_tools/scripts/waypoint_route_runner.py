@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Validate a saved waypoint route; issue Nav2 actions only with --execute.
-
-Ordered intermediate visits; stop/yaw/final points terminate FollowPath.
-No forced motion on load.
-"""
 import os
 import select
 import termios
@@ -18,6 +13,7 @@ import sys
 import time
 import rclpy
 from rclpy.utilities import remove_ros_args
+from ament_index_python.packages import get_package_share_directory
 from route_timing import declare_route_timing, timing
 from action_msgs.msg import GoalStatus
 from std_msgs.msg import String
@@ -375,6 +371,7 @@ def parse_args():
     parser.add_argument('--route', type=Path, required=True, help='Saved YAML route')
     parser.add_argument('--map-yaml', type=Path, required=True, help='Static occupancy map YAML')
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
+    parser.add_argument('--abnormality-params', type=Path, default=None, help='Unified abnormality parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
     parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
@@ -419,6 +416,29 @@ def parse_args():
     return args
 
 
+def runner_ros_args(args):
+    runner_params = Path(
+        get_package_share_directory('nav2_waypoint_tools')
+    ) / 'config' / 'waypoint_route_runner.yaml'
+    abnormality_params = args.abnormality_params
+    if abnormality_params is None:
+        abnormality_params = Path(
+            get_package_share_directory('robot_system_monitor')
+        ) / 'config' / 'abnormality_params.yaml'
+    abnormality_params = abnormality_params.expanduser().resolve()
+    for path in (runner_params, abnormality_params):
+        if not path.is_file():
+            raise FileNotFoundError(f'Parameter file not found: {path}')
+    return [
+        sys.argv[0],
+        '--ros-args',
+        '--params-file', str(runner_params),
+        '--params-file', str(abnormality_params),
+        '--',
+        *sys.argv[1:],
+    ]
+
+
 def main():
     args = parse_args()
     map_file = args.map_yaml.expanduser().resolve()
@@ -460,7 +480,7 @@ def main():
     for w in route.waypoints:
         if (w.speed_limit_mps is not None and w.speed_limit_mps > max_speed):
             raise RuntimeError(f'{w.id}: speed exceeds MPPI limit')
-    rclpy.init()
+    rclpy.init(args=runner_ros_args(args))
     nav = RouteNavigator(node_name='waypoint_route_runner')
     try:
         declare_route_timing(nav)
