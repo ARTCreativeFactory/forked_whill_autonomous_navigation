@@ -35,5 +35,5 @@ navigation_safety_controller:
     # Warning thresholds [s]
     localization_warning_age_sec: 0.6
     odometry_warning_age_sec: 0.35
-    obstacle_warning_age_sec: 0.4
+    obstacle_warning_age_sec: 3.0
     costmap_warning_age_sec: 0.65

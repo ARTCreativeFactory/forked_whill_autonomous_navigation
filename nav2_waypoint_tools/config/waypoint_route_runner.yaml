@@ -26,8 +26,8 @@ waypoint_route_runner:
     yaw_tf_lookup_timeout_sec: 0.4
 
     # Route recovery [s]
-    recovery_costmap_timeout_sec: 0.8
-    recovery_pose_tf_timeout_sec: 0.5
+    recovery_costmap_timeout_sec: 3.0
+    recovery_pose_tf_timeout_sec: 3.0
     recovery_snapshot_timeout_sec: 3.0
 
     # Velocity command manager [s]
