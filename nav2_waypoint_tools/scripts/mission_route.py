@@ -19,7 +19,12 @@ def protected(w):
 
 
 def stop_boundary(w, final=False):
-    return final or w.wait_for_input or w.orientation_required
+    return (
+        final
+        or not w.skippable
+        or w.wait_for_input
+        or w.orientation_required
+    )
 
 
 def append_path(points, segment, seam=0.01):
