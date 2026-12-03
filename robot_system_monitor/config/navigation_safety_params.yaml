@@ -33,7 +33,7 @@ navigation_safety_controller:
     stop_on_costmap_warning: false
 
     # Warning thresholds [s]
-    localization_warning_age_sec: 0.3
+    localization_warning_age_sec: 0.6
     odometry_warning_age_sec: 0.35
     obstacle_warning_age_sec: 0.4
     costmap_warning_age_sec: 0.65
