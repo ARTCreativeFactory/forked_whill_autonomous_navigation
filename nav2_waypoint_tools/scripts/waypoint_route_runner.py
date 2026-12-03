@@ -63,7 +63,6 @@ class WaypointEventPublisher:
     def set_phase(self, phase, waypoint_id=None):
         try:
             self.progress.set_phase(phase, waypoint_id)
-            self.publish_status()
         except Exception as error:
             self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
