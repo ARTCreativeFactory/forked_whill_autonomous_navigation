@@ -6,7 +6,6 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener, TransformException
-from .bridge_budget import BridgeLimits, OdomHistory, OdomSample, age_reasons
 from .health import LocalizationHealthGate
 from .abnormality_detection import (
     BridgeLimits,
@@ -19,7 +18,6 @@ from .abnormality_detection import (
     bridge_tf_failure_reason,
     bridge_anchor_is_valid,
 )
-from .safety_policy import GateAssessment
 
 
 class LocalizationSafetyGate(LocalizationHealthGate):
@@ -112,7 +110,18 @@ class LocalizationSafetyGate(LocalizationHealthGate):
         reasons = tuple(super().failure_reasons())
         if self.limits is None:
             return GateAssessment(reasons)
-        now, now_ns = time.monotonic(), self.node.get_clock().now().nanoseconds
+
+        now = time.monotonic()
+        now_ns = self.node.get_clock().now().nanoseconds
+
+        # Renew the anchor only from a fresh, successful localization result.
+        if not reasons:
+            if self.anchor is None or self.last_stamp > self.anchor[0]:
+                age = timestamp_age_sec(self.last_stamp, now_ns)
+                if 0 <= age <= self.timeout:
+                    self.anchor = (self.last_stamp, now, age)
+            return GateAssessment(())
+
         if not bridge_anchor_is_valid(
                 self.valid,
                 self.anchor,
@@ -121,14 +130,18 @@ class LocalizationSafetyGate(LocalizationHealthGate):
                 now,
                 now_ns):
             return GateAssessment(reasons)
+
         stamp, received, age = self.anchor
+
         failures = age_reasons(
             stamp, received, age, now_ns, now, self.limits,
         )
         failures += self.history.check(stamp, now_ns, now)
         failures += self.tf_reasons(now_ns)
+
         if failures:
             return GateAssessment(reasons + tuple(failures))
+
         return GateAssessment((), reasons)
 
     def failure_reasons(self):

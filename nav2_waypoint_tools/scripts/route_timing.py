@@ -1,62 +1,60 @@
-"""Runner timing configuration shared by its helper modules."""
-DEFAULTS = {
-    'safety_heartbeat_timeout_sec': 0.5,
-    'odom_timeout_sec': 5.0,
-    'whill_state_timeout_sec': 0.2,
-    'stop_stable_time_sec': 0.5,
-    'startup_health_timeout_sec': 10.0,
-    'stop_confirmation_timeout_sec': 5.0,
-    'cancel_confirmation_timeout_sec': 5.0,
-    'control_point_tf_timeout_sec': 0.5,
-    'resume_ready_stable_time_sec': 0.5,
-    'yaw_alignment_timeout_sec': 30.0,
-    'yaw_tf_lookup_timeout_sec': 0.4,
-    'recovery_costmap_timeout_sec': 0.8,
-    'recovery_pose_tf_timeout_sec': 0.5,
-    'recovery_snapshot_timeout_sec': 3.0,
-    'manager_response_timeout_sec': 0.5,
-    'manager_service_wait_timeout_sec': 3.0,
-    'manager_ack_service_timeout_sec': 0.2,
-    'manager_ack_response_timeout_sec': 0.5,
-    'parameter_service_timeout_sec': 5.0,
-    'parameter_response_timeout_sec': 5.0,
-    'nav2_startup_timeout_sec': 30.0,
-    'action_server_timeout_sec': 5.0,
-    'action_accept_timeout_sec': 5.0,
-}
+"""Runner parameter access without duplicated numeric defaults."""
 
-DISTANCE_DEFAULTS = {
-    'progress_max_offset_m': 1.0,
-    'progress_max_jump_m': 0.5,
-}
+from robot_system_monitor.timing_parameters import declare_required_float
+
+
+TIMING_NAMES = (
+    'safety_heartbeat_timeout_sec',
+    'odom_timeout_sec',
+    'whill_state_timeout_sec',
+    'stop_stable_time_sec',
+    'startup_health_timeout_sec',
+    'stop_confirmation_timeout_sec',
+    'cancel_confirmation_timeout_sec',
+    'control_point_tf_timeout_sec',
+    'resume_ready_stable_time_sec',
+    'yaw_alignment_timeout_sec',
+    'yaw_tf_lookup_timeout_sec',
+    'recovery_costmap_timeout_sec',
+    'recovery_pose_tf_timeout_sec',
+    'recovery_snapshot_timeout_sec',
+    'manager_response_timeout_sec',
+    'manager_service_wait_timeout_sec',
+    'manager_ack_service_timeout_sec',
+    'manager_ack_response_timeout_sec',
+    'parameter_service_timeout_sec',
+    'parameter_response_timeout_sec',
+    'nav2_startup_timeout_sec',
+    'action_server_timeout_sec',
+    'action_accept_timeout_sec',
+)
+
+LIMIT_NAMES = (
+    'progress_max_offset_m',
+    'progress_max_jump_m',
+    'stop_linear_speed_threshold_mps',
+    'stop_angular_speed_threshold_radps',
+    'stop_motor_speed_threshold_kmh',
+)
 
 
 def declare_route_timing(node):
-    from robot_system_monitor.timing_parameters import declare_seconds
-    from rcl_interfaces.msg import ParameterDescriptor
-    import math
     node.route_timing = {
-        name: declare_seconds(node, name, default)
-        for name, default in DEFAULTS.items()
+        name: declare_required_float(node, name)
+        for name in TIMING_NAMES
     }
-    node.route_limits = {}
-    for name, default in DISTANCE_DEFAULTS.items():
-        value = node.declare_parameter(
-            name,
-            default,
-            ParameterDescriptor(
-                description='Startup-only distance threshold [m]',
-                read_only=True,
-            ),
-        ).value
-        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0.0:
-            raise ValueError(f'{name} must be finite and positive')
-        node.route_limits[name] = float(value)
+
+    node.route_limits = {
+        name: declare_required_float(
+            node, name, allow_zero=name.startswith('stop_'),
+        )
+        for name in LIMIT_NAMES
+    }
 
 
 def timing(node, name):
-    return getattr(node, 'route_timing', DEFAULTS)[name]
+    return node.route_timing[name]
 
 
 def route_limit(node, name):
-    return getattr(node, 'route_limits', DISTANCE_DEFAULTS)[name]
+    return node.route_limits[name]

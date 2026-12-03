@@ -14,7 +14,7 @@ import time
 import rclpy
 from rclpy.utilities import remove_ros_args
 from ament_index_python.packages import get_package_share_directory
-from route_timing import declare_route_timing, timing
+from route_timing import declare_route_timing, timing, route_limit
 from action_msgs.msg import GoalStatus
 from std_msgs.msg import String
 from navigation_client import RouteNavigator
@@ -511,17 +511,14 @@ def main():
             publish_nav2_limit=True,
         )
         watchdog.start()
-        motor_speed_threshold_kmh = float(
-            nav.declare_parameter(
-                'stop_motor_speed_threshold_kmh', 0.072
-            ).value
-        )
         motion = WhillRouteMotionMonitor(
             nav,
             timeout=timing(nav, 'odom_timeout_sec'),
+            linear_threshold=route_limit(nav, 'stop_linear_speed_threshold_mps'),
+            angular_threshold=route_limit(nav, 'stop_angular_speed_threshold_radps'),
             stable_time=timing(nav, 'stop_stable_time_sec'),
             whill_timeout=timing(nav, 'whill_state_timeout_sec'),
-            motor_speed_threshold_kmh=motor_speed_threshold_kmh,
+            motor_speed_threshold_kmh=route_limit(nav, 'stop_motor_speed_threshold_kmh'),
         )
         gate = RouteSafetyGate(safety, motion, watchdog)
         events.progress.speed_limit = args.initial_speed_limit
