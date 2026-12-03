@@ -104,82 +104,81 @@ class NavigationSafetyController(Node):
                 raise ValueError('Localization bridge is restricted to EKF mode')
             limits = BridgeLimits(*budget_values)
             if limits.max_age_sec <= localization_timeout:
-                raise ValueError('Bridge age must exceed the strict localization timeout')
-        self.policy = SafetyPolicy((
-            localization = LocalizationSafetyGate(
-                self, localization_timeout, limits,
-                bridge_odom_max_gap=bridge_odom_max_gap,
-                bridge_tf_timeout=bridge_tf_timeout,
+                raise ValueError('Bridge age must exceed the strict localization timeout')    
+        localization = LocalizationSafetyGate(
+            self, localization_timeout, limits,
+            bridge_odom_max_gap=bridge_odom_max_gap,
+            bridge_tf_timeout=bridge_tf_timeout,
+        )
+        odometry = RobotMotionMonitor(self, timeout=odom_timeout)
+        costmap = CostmapHealthGate(self, timeout=costmap_timeout)
+        input_gates = localization_input_gates(
+            self, self.mode, require_filtered_imu=self.ekf_3d,
+            imu_timeout=imu_timeout,
+            wheel_timeout=wheel_odom_timeout,
+            wheel_diagnostic_timeout=wheel_diagnostic_timeout,
+            filtered_imu_timeout=filtered_imu_timeout,
+        )
+        def warning_gate(group, name, get_stamp, default_age, hard_timeout):
+            age = declare_seconds(
+                self, f'{group}_warning_age_sec', default_age,
             )
-            odometry = RobotMotionMonitor(self, timeout=odom_timeout)
-            costmap = CostmapHealthGate(self, timeout=costmap_timeout)
-            input_gates = localization_input_gates(
-                self, self.mode, require_filtered_imu=self.ekf_3d,
-                imu_timeout=imu_timeout,
-                wheel_timeout=wheel_odom_timeout,
-                wheel_diagnostic_timeout=wheel_diagnostic_timeout,
-                filtered_imu_timeout=filtered_imu_timeout,
-            )
-            def warning_gate(group, name, get_stamp, default_age, hard_timeout):
-                age = declare_seconds(
-                    self, f'{group}_warning_age_sec', default_age,
-                )
-                stop = self.declare_parameter(
-                    f'stop_on_{group}_warning', False,
-                ).value
-                if age >= hard_timeout:
-                    raise ValueError(
-                        f'{group}: warning age must be below safety timeout'
-                    )
-                return SourceAgeWarningGate(
-                    self, name, get_stamp, age, stop,
-                )
-            localization_warning = warning_gate(
-                'localization', '/alignment_status',
-                lambda: localization.last_stamp,
-                0.3, localization_timeout,
-            )
-            odometry_warning = warning_gate(
-                'odometry', '/odom_nav',
-                lambda: odometry.last_stamp,
-                0.35, odom_timeout,
-            )
-            obstacle_warning_age = declare_seconds(
-                self, 'obstacle_warning_age_sec', 0.4,
-            )
-            stop_on_obstacle_warning = self.declare_parameter(
-                'stop_on_obstacle_warning', False,
+            stop = self.declare_parameter(
+                f'stop_on_{group}_warning', False,
             ).value
-            if obstacle_warning_age >= obstacle_timeout:
-                raise ValueError('Invalid obstacle warning age')
-            obstacle_warnings = tuple(
-                SourceAgeWarningGate(
-                    self, gate.topic,
-                    lambda gate=gate: gate.last_stamp,
-                    obstacle_warning_age, stop_on_obstacle_warning,
+            if age >= hard_timeout:
+                raise ValueError(
+                    f'{group}: warning age must be below safety timeout'
                 )
-                for gate in obstacles
+            return SourceAgeWarningGate(
+                self, name, get_stamp, age, stop,
             )
-            costmap_warning = warning_gate(
-                'costmap', '/local_costmap/costmap_raw',
-                lambda: Time.from_msg(
-                    costmap.latest[1].header.stamp
-                ).nanoseconds if costmap.latest is not None else None,
-                0.65, costmap_timeout,
+        localization_warning = warning_gate(
+            'localization', '/alignment_status',
+            lambda: localization.last_stamp,
+            0.3, localization_timeout,
+        )
+        odometry_warning = warning_gate(
+            'odometry', '/odom_nav',
+            lambda: odometry.last_stamp,
+            0.35, odom_timeout,
+        )
+        obstacle_warning_age = declare_seconds(
+            self, 'obstacle_warning_age_sec', 0.4,
+        )
+        stop_on_obstacle_warning = self.declare_parameter(
+            'stop_on_obstacle_warning', False,
+        ).value
+        if obstacle_warning_age >= obstacle_timeout:
+            raise ValueError('Invalid obstacle warning age')
+        obstacle_warnings = tuple(
+            SourceAgeWarningGate(
+                self, gate.topic,
+                lambda gate=gate: gate.last_stamp,
+                obstacle_warning_age, stop_on_obstacle_warning,
             )
-            self.policy = SafetyPolicy((
-                localization,
-                UrgHealthGate(self, timeout=urg_diagnostic_timeout),
-                odometry,
-                WhillMotionMonitor(self, timeout=whill_state_timeout),
-                *input_gates,
-                *obstacles,
-                costmap,
-                localization_warning,
-                odometry_warning,
-                *obstacle_warnings,
-                costmap_warning,
-            ))
+            for gate in obstacles
+        )
+        costmap_warning = warning_gate(
+            'costmap', '/local_costmap/costmap_raw',
+            lambda: Time.from_msg(
+                costmap.latest[1].header.stamp
+            ).nanoseconds if costmap.latest is not None else None,
+            0.65, costmap_timeout,
+        )
+        self.policy = SafetyPolicy((
+            localization,
+            UrgHealthGate(self, timeout=urg_diagnostic_timeout),
+            odometry,
+            WhillMotionMonitor(self, timeout=whill_state_timeout),
+            *input_gates,
+            *obstacles,
+            costmap,
+            localization_warning,
+            odometry_warning,
+            *obstacle_warnings,
+            costmap_warning,
+        ))
         self.publisher = self.create_publisher(DiagnosticArray, TOPIC, safety_qos())
         self.clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.timer = self.create_timer(0.05, self.publish_health, clock=self.clock)
