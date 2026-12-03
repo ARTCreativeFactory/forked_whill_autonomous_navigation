@@ -56,7 +56,7 @@ def declare_route_timing(node):
         for name in LIMIT_NAMES
     }
     node.route_limits['recovery_attempts'] = declare_required_int(
-        node, 'recovery_attempts', minimum=1, maximum=5,
+        node, 'recovery_attempts', minimum=1, maximum=10,
     )
     node.route_limits['max_consecutive_skips'] = declare_required_int(
         node, 'max_consecutive_skips', minimum=0, maximum=30,
