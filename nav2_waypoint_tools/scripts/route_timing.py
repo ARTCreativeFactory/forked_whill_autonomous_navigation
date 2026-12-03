@@ -1,6 +1,6 @@
 """Runner parameter access without duplicated numeric defaults."""
 
-from robot_system_monitor.timing_parameters import declare_required_float
+from robot_system_monitor.timing_parameters import declare_required_float, declare_required_int
 
 
 TIMING_NAMES = (
@@ -32,9 +32,15 @@ TIMING_NAMES = (
 LIMIT_NAMES = (
     'progress_max_offset_m',
     'progress_max_jump_m',
+    'recovery_max_offset_m',
     'stop_linear_speed_threshold_mps',
     'stop_angular_speed_threshold_radps',
     'stop_motor_speed_threshold_kmh',
+)
+
+COUNT_NAMES = (
+    'recovery_attempts',
+    'max_consecutive_skips',
 )
 
 
@@ -43,13 +49,20 @@ def declare_route_timing(node):
         name: declare_required_float(node, name)
         for name in TIMING_NAMES
     }
-
     node.route_limits = {
         name: declare_required_float(
             node, name, allow_zero=name.startswith('stop_'),
         )
         for name in LIMIT_NAMES
     }
+    node.route_limits['recovery_attempts'] = declare_required_int(
+        node, 'recovery_attempts', minimum=1, maximum=5,
+    )
+    node.route_limits['max_consecutive_skips'] = declare_required_int(
+        node, 'max_consecutive_skips', minimum=0, maximum=30,
+    )
+    if node.route_limits['recovery_max_offset_m'] > 5.0:
+        raise ValueError('Recovery offset exceeds supported maximum')
 
 
 def timing(node, name):

@@ -14,10 +14,12 @@ from .abnormality_detection import (
 
 
 class VelocityCommandHealth:
-    def __init__(self, node, command_timeout=0.4, status_timeout=1.5):
+    def __init__(self, node, command_timeout, status_timeout, *, axis_tolerance):
         if not all(math.isfinite(v) and v > 0 for v in (command_timeout, status_timeout)):
             raise ValueError('Invalid command-monitor timeout')
-        self.command_timeout, self.status_timeout = command_timeout, status_timeout
+        self.command_timeout = command_timeout
+        self.status_timeout = status_timeout
+        self.axis_tolerance = axis_tolerance
         self.command_at = self.status_at = None
         self.command_error = self.status_error = None
         self.status = None
@@ -28,7 +30,7 @@ class VelocityCommandHealth:
 
     def on_command(self, msg):
         self.command_at = time.monotonic()
-        self.command_error = velocity_command_failure_reason(msg)
+        self.command_error = velocity_command_failure_reason(msg, self.axis_tolerance)
 
     def on_status(self, msg):
         self.status_at = time.monotonic()

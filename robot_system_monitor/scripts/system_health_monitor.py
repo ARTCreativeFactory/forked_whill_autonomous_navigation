@@ -23,10 +23,12 @@ class SystemHealthMonitor(Node):
         self.receive_timeout = declare_required_float(self, 'diagnostic_receive_timeout_sec')
         command_timeout = declare_required_float(self, 'velocity_command_warning_timeout_sec')
         status_timeout = declare_required_float(self, 'velocity_manager_status_timeout_sec')
+        axis_tolerance = declare_required_float(self, 'unsupported_velocity_axis_tolerance', allow_zero=True)
         self.velocity_health = VelocityCommandHealth(
             self,
             command_timeout=command_timeout,
             status_timeout=status_timeout,
+            axis_tolerance=axis_tolerance,
         )
         self.latest = {}
         self.topics = ['/alignment_status', '/urg_obstacle_filter/status']

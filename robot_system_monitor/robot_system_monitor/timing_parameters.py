@@ -42,3 +42,18 @@ def declare_required_bool(node, name):
     if type(value) is not bool:
         raise ValueError(f'{name} must be boolean')
     return value
+
+
+def declare_required_int(node, name, *, minimum=1, maximum=None):
+    descriptor = ParameterDescriptor(
+        description='Required startup-only integer parameter',
+        read_only=True,
+    )
+    value = node.declare_parameter(
+        name, Parameter.Type.INTEGER, descriptor,
+    ).value
+    if type(value) is not int or value < minimum:
+        raise ValueError(f'Invalid integer parameter: {name}={value}')
+    if maximum is not None and value > maximum:
+        raise ValueError(f'Parameter exceeds maximum: {name}={value}')
+    return value

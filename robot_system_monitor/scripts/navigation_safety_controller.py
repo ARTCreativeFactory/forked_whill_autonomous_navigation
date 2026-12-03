@@ -128,7 +128,7 @@ class NavigationSafetyController(Node):
             wheel_diagnostic_timeout=wheel_diagnostic_timeout,
             filtered_imu_timeout=filtered_imu_timeout,
         )
-        def warning_gate(group, name, get_stamp, default_age, hard_timeout):
+        def warning_gate(group, name, get_stamp, hard_timeout):
             age = declare_required_float(self, f'{group}_warning_age_sec')
             stop = declare_required_bool(self, f'stop_on_{group}_warning')
             if age >= hard_timeout:

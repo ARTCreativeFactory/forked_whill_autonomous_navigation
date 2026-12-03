@@ -46,6 +46,9 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
         events.send('skipped',entry['id'],entry['reason'])
     nominal = args.initial_speed_limit
     consecutive_skips = 0
+    recovery_attempts = route_limit(nav, 'recovery_attempts')
+    max_consecutive_skips = route_limit(nav, 'max_consecutive_skips')
+    recovery_max_offset = route_limit(nav, 'recovery_max_offset_m')
 
     def create_progress(section):
         return Progress(
@@ -93,7 +96,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
 
                     if (not args.enable_route_recovery
                             or protected(w)
-                            or consecutive_skips >= args.max_consecutive_skips):
+                            or consecutive_skips >= max_consecutive_skips):
                         raise
                     nav.get_logger().warning(
                         f'{w.id}: skipped after passing reference; '
@@ -127,7 +130,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                 return False
             if not may_skip(
                     w, consecutive_skips,
-                    args.max_consecutive_skips, blocked=True):
+                    max_consecutive_skips, blocked=True):
                 return False
             # Only the next unvisited intermediate waypoint may be skipped.
             remaining = pending()
@@ -185,7 +188,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     offset = min(distance(current, p) for p in reference)
                     reason = recovery_offset_failure_reason(
                         offset,
-                        args.recovery_max_offset,
+                        recovery_max_offset,
                     )
                     if reason is not None:
                         raise RuntimeError(f'{terminal.id}: {reason}')
@@ -240,7 +243,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     continue
                 reason = recovery_attempt_failure_reason(
                     retries,
-                    args.recovery_attempts,
+                    recovery_attempts,
                 )
                 if reason is not None:
                     raise RuntimeError(f'{terminal.id}: {reason}')

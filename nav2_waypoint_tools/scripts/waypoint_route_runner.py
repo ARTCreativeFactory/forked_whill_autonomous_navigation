@@ -376,9 +376,6 @@ def parse_args():
     parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
     parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
     parser.add_argument('--recovery-wait', type=float, default=5.0, help='Wait between obstacle checks [s]')
-    parser.add_argument('--recovery-attempts', type=int, default=2, help='Maximum recovery attempts per target')
-    parser.add_argument('--max-consecutive-skips', type=int, default=30)
-    parser.add_argument('--recovery-max-offset', type=float, default=5.0, help='Maximum live pose offset from saved reference [m]')
     parser.add_argument('--execute', action='store_true', help='Actually send navigation or FollowPath and Spin goals')
     parser.add_argument('--initial-speed-limit', type=float, default=0.25, help='Initial route speed limit [m/s]')
     parser.add_argument('--control-point-tolerance', type=float, default=0.25, help='Position tolerance for attributed waypoints [m]')
@@ -401,12 +398,9 @@ def parse_args():
         parser.error('Invalid yaw tolerance')
     if args.enable_route_recovery and not args.execute:
         parser.error('Recovery requires execution with --execute')
-    if (not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60
-            or not 1 <= args.recovery_attempts <= 5 or not 0 <= args.max_consecutive_skips <= 30
-            or not math.isfinite(args.recovery_max_offset) or not 0 < args.recovery_max_offset <= 5.0):
-        parser.error('Invalid recovery bounds')
-    if (not math.isfinite(args.initial_speed_limit)
-            or args.initial_speed_limit <= 0.0):
+    if not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60:
+        parser.error('Invalid recovery wait')
+    if (not math.isfinite(args.initial_speed_limit) or args.initial_speed_limit <= 0.0):
         parser.error('Invalid initial speed limit')
     if (not math.isfinite(args.control_point_tolerance)
             or args.control_point_tolerance <= 0.0):

@@ -314,7 +314,7 @@ def stationary_duration_confirmed(stationary_since, last_time, stable_time):
     )
 
 
-def velocity_command_failure_reason(msg, axis_tolerance=1e-6):
+def velocity_command_failure_reason(msg, axis_tolerance):
     values = (
         msg.linear.x, msg.linear.y, msg.linear.z,
         msg.angular.x, msg.angular.y, msg.angular.z,

@@ -47,6 +47,7 @@ system_health_monitor:
     diagnostic_receive_timeout_sec: 1.5
     velocity_command_warning_timeout_sec: 1.5
     velocity_manager_status_timeout_sec: 1.5
+    unsupported_velocity_axis_tolerance: 0.000001
 
 
 waypoint_route_runner:
@@ -60,6 +61,11 @@ waypoint_route_runner:
     # Route tracking [m]
     progress_max_offset_m: 1.0
     progress_max_jump_m: 0.5
+
+    # Route recovery
+    recovery_attempts: 10
+    max_consecutive_skips: 30
+    recovery_max_offset_m: 5.0
 
     # Stop confirmation
     stop_stable_time_sec: 0.5
@@ -85,3 +91,4 @@ velocity_command_manager:
     command_timeout_sec: 0.4
     safety_timeout_sec: 0.5
     route_timeout_sec: 1.0
+    unsupported_velocity_axis_tolerance: 0.000001
