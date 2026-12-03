@@ -79,20 +79,34 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
             pose = guard.current_pose()
             progress.update(pose)
             while True:
-                w = progress.next_visit(pose)
+                try:
+                    w = progress.next_visit(pose)
+                except MissedPoint as error:
+                    w = error.waypoint
+
+                    if (not args.enable_route_recovery
+                            or protected(w)
+                            or consecutive_skips >= args.max_consecutive_skips):
+                        raise
+                    nav.get_logger().warning(
+                        f'{w.id}: skipped after passing reference; '
+                        f'position error={distance(pose, (w.x, w.y)):.3f} m'
+                    )
+                    record(w, 'skipped', 'passed_without_visit')
+                    progress.advance(w)
+                    continue
                 if w is None:
                     break
                 if w.speed_limit_mps is not None and motion.linear_speed > w.speed_limit_mps+motion.linear_threshold:
                     raise RuntimeError(f'{w.id}: actual speed exceeds waypoint limit')
-                record(w,'reached')
+                record(w, 'reached')
                 progress.advance(w)
                 if w.speed_limit_mps is not None:
                     nominal = w.speed_limit_mps
-                    set_limit(effective_limit(nominal,pending()))
-                    events.send('speed_changed',w.id,str(manager.speed_limit))
-                    # The speed service spins the executor; resample before any further visit.
+                    set_limit(effective_limit(nominal, pending()))
+                    events.send('speed_changed', w.id, str(manager.speed_limit))
                     break
-            events.set_phase('navigating',pending()[0].id)
+            events.set_phase('navigating', pending()[0].id)
 
         def try_skip(w):
             nonlocal section, progress, retries

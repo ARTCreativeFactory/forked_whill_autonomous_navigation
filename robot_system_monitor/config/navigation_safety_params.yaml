@@ -7,6 +7,7 @@ navigation_safety_controller:
     # Input freshness limits (seconds); existing defaults preserved.
     urg_diagnostic_timeout_sec: 1.5
     odom_timeout_sec: 0.5
+    whill_state_timeout_sec: 0.2
     imu_timeout_sec: 0.2
     wheel_odom_timeout_sec: 0.2
     wheel_diagnostic_timeout_sec: 0.3

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-
 import math
 import time
-
 from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
-from rclpy.qos import qos_profile_sensor_data
+from whill_msgs.msg import ModelCr2State
+from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 
 
@@ -314,6 +313,127 @@ class RobotMotionMonitor:
     def stopped(self):
         return (self.healthy() and self.stationary_since is not None
                 and time.monotonic() - self.stationary_since >= self.stable_time)
+
+
+class WhillMotionMonitor:
+    def __init__(self, node, timeout=0.2,
+                 motor_speed_threshold_kmh=0.072, stable_time=0.5):
+        self.node = node
+        self.timeout = float(timeout)
+        self.motor_speed_threshold_kmh = float(motor_speed_threshold_kmh)
+        self.stable_time = float(stable_time)
+        if not all(math.isfinite(v) and v > 0.0 for v in
+                   (self.timeout, self.stable_time)):
+            raise ValueError('Invalid WHILL motion monitoring timing')
+        if (not math.isfinite(self.motor_speed_threshold_kmh)
+                or self.motor_speed_threshold_kmh < 0.0):
+            raise ValueError('Invalid motor speed threshold')
+        self.last_received = None
+        self.stationary_since = None
+        self.left_motor_speed = math.inf
+        self.right_motor_speed = math.inf
+        self.invalid_reason = 'WHILL state not received'
+        self.subscription = node.create_subscription(
+            ModelCr2State,
+            '/whill/states/model_cr2',
+            self.callback,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+        )
+
+    def callback(self, msg):
+        now = time.monotonic()
+        previous_received = self.last_received
+        self.left_motor_speed = float(msg.left_motor_speed)
+        self.right_motor_speed = float(msg.right_motor_speed)
+        if msg.power_on != 1 or msg.error != 0:
+            self.invalidate(
+                f'WHILL power/error: {msg.power_on}/{msg.error}'
+            )
+            return
+        if not all(math.isfinite(v) for v in
+                   (self.left_motor_speed, self.right_motor_speed)):
+            self.invalidate('Invalid WHILL motor speed')
+            return
+        if (previous_received is None
+                or now - previous_received > self.timeout):
+            self.stationary_since = None
+        self.last_received = now
+        self.invalid_reason = None
+        max_motor_speed = max(
+            abs(self.left_motor_speed),
+            abs(self.right_motor_speed),
+        )
+        if max_motor_speed <= self.motor_speed_threshold_kmh:
+            if self.stationary_since is None:
+                self.stationary_since = now
+        else:
+            self.stationary_since = None
+
+    def invalidate(self, reason):
+        self.last_received = None
+        self.stationary_since = None
+        self.invalid_reason = reason
+
+    def failure_reasons(self):
+        if self.last_received is None:
+            return [f'WHILL: {self.invalid_reason}']
+        age = time.monotonic() - self.last_received
+        if age > self.timeout:
+            return [
+                f'WHILL state stale '
+                f'(age={age:.3f}s, limit={self.timeout:.3f}s)'
+            ]
+        return []
+
+    def healthy(self):
+        return not self.failure_reasons()
+
+    def reset_stop_confirmation(self):
+        self.stationary_since = None
+
+    def stable_elapsed(self):
+        if (self.stationary_since is None
+                or self.last_received is None):
+            return 0.0
+
+        return self.last_received - self.stationary_since
+
+    def stopped(self):
+        return (
+            self.healthy()
+            and self.stationary_since is not None
+            and self.stable_elapsed() >= self.stable_time
+        )
+
+
+class WhillRouteMotionMonitor(RobotMotionMonitor):
+    def __init__(self, node, timeout=0.5,
+                 linear_threshold=0.02, angular_threshold=0.05,
+                 stable_time=0.5, whill_timeout=0.2,
+                 motor_speed_threshold_kmh=0.072):
+        super().__init__(
+            node,
+            timeout=timeout,
+            linear_threshold=linear_threshold,
+            angular_threshold=angular_threshold,
+            stable_time=stable_time,
+        )
+        self.whill = WhillMotionMonitor(
+            node,
+            timeout=whill_timeout,
+            motor_speed_threshold_kmh=motor_speed_threshold_kmh,
+            stable_time=stable_time,
+        )
+        
+    def failure_reasons(self):
+        return super().failure_reasons() + self.whill.failure_reasons()
+
+    def reset_stop_confirmation(self):
+        super().reset_stop_confirmation()
+        self.whill.reset_stop_confirmation()
+
+    def stopped(self):
+        return self.healthy() and self.whill.stopped()
 
 
 class RouteHealthGate:

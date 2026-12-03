@@ -3,7 +3,6 @@
 import math
 import time
 import uuid
-
 import rclpy
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
@@ -12,9 +11,7 @@ from rclpy.time import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import Costmap
 from sensor_msgs.msg import PointCloud2
-
-from robot_system_monitor.health import (UrgHealthGate,
-    RobotMotionMonitor, StampedInputGate, localization_input_gates)
+from robot_system_monitor.health import (UrgHealthGate, RobotMotionMonitor, WhillMotionMonitor, StampedInputGate, localization_input_gates,)
 from robot_system_monitor.safety_client import TOPIC, STATUS, safety_qos
 from robot_system_monitor.safety_policy import SafetyPolicy
 from robot_system_monitor.timing_parameters import declare_seconds
@@ -59,6 +56,7 @@ class NavigationSafetyController(Node):
                                 reliability=ReliabilityPolicy.BEST_EFFORT)
         urg_diagnostic_timeout = declare_seconds(self, 'urg_diagnostic_timeout_sec', 1.5)
         odom_timeout = declare_seconds(self, 'odom_timeout_sec', 0.5)
+        whill_state_timeout = declare_seconds(self, 'whill_state_timeout_sec', 0.2)
         imu_timeout = declare_seconds(self, 'imu_timeout_sec', 0.2)
         wheel_odom_timeout = declare_seconds(self, 'wheel_odom_timeout_sec', 0.2)
         wheel_diagnostic_timeout = declare_seconds(self, 'wheel_diagnostic_timeout_sec', 0.3)
@@ -90,6 +88,7 @@ class NavigationSafetyController(Node):
                           bridge_odom_max_gap=bridge_odom_max_gap, bridge_tf_timeout=bridge_tf_timeout),
                       UrgHealthGate(self, timeout=urg_diagnostic_timeout),
                       RobotMotionMonitor(self, timeout=odom_timeout),
+                      WhillMotionMonitor(self, timeout=whill_state_timeout),
                       *localization_input_gates(self, self.mode, require_filtered_imu=self.ekf_3d,
                           imu_timeout=imu_timeout, wheel_timeout=wheel_odom_timeout,
                           wheel_diagnostic_timeout=wheel_diagnostic_timeout,

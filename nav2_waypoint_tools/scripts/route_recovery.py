@@ -80,9 +80,22 @@ class RouteRecovery:
 
     def check_hold(self, gate, motion, watchdog):
         from robot_system_monitor.health import require_healthy
-        require_healthy(gate, 'Saved route recovery health check failed')
-        if not watchdog.hold or not motion.stopped():
-            raise RuntimeError('Recovery requires confirmed stop and watchdog hold')
+        require_healthy(gate, 'Route recovery health check failed')
+        if not watchdog.hold:
+            raise RuntimeError('Watchdog hold is not active')
+        if not motion.stopped():
+            whill = getattr(motion, 'whill', None)
+            if whill is None:
+                raise RuntimeError('Robot stop not confirmed')
+            raise RuntimeError(
+                f'WHILL stop not confirmed: '
+                f'left={whill.left_motor_speed:.4f} km/h, '
+                f'right={whill.right_motor_speed:.4f} km/h, '
+                f'limit={whill.motor_speed_threshold_kmh:.4f} km/h, '
+                f'stable={whill.stable_elapsed():.3f}s/'
+                f'{whill.stable_time:.3f}s, '
+                f'whill_healthy={whill.healthy()}'
+            )
 
     def spin(self, gate, motion, watchdog):
         import rclpy

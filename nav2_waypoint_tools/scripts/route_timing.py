@@ -2,6 +2,7 @@
 DEFAULTS = {
     'safety_heartbeat_timeout_sec': 0.5,
     'odom_timeout_sec': 0.5,
+    'whill_state_timeout_sec': 0.2,
     'stop_stable_time_sec': 0.5,
     'startup_health_timeout_sec': 10.0,
     'stop_confirmation_timeout_sec': 5.0,

@@ -5,11 +5,15 @@ waypoint_route_runner:
     startup_health_timeout_sec: 10.0
     safety_heartbeat_timeout_sec: 0.5
     odom_timeout_sec: 0.5
+    whill_state_timeout_sec: 0.2
 
     # Stop and resume [s]
     stop_stable_time_sec: 0.5
     stop_confirmation_timeout_sec: 5.0
     resume_ready_stable_time_sec: 0.5
+
+    # WHILL motor speed threshold [km/h]
+    stop_motor_speed_threshold_kmh: 0.072
 
     # Nav2 actions [s]
     action_server_timeout_sec: 5.0

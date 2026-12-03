@@ -16,7 +16,6 @@ import math
 from pathlib import Path
 import sys
 import time
-
 import rclpy
 from rclpy.utilities import remove_ros_args
 from route_timing import declare_route_timing, timing
@@ -29,13 +28,12 @@ from route_progress import RouteProgress
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
-
 from map_geometry import load_grid_map, load_footprint
 from waypoint_route_core import load_route, filter_unsafe_route
 from reference_path import verify_live_configuration
 from route_recovery import RouteRecovery
 from route_velocity_command_client import VelocityCommandClient
-from robot_system_monitor.health import RobotMotionMonitor, require_healthy
+from robot_system_monitor.health import WhillRouteMotionMonitor, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
 from mission_execution import execute_mission
 from mission_route import protected
@@ -494,10 +492,17 @@ def main():
             publish_nav2_limit=True,
         )
         watchdog.start()
-        motion = RobotMotionMonitor(
+        motor_speed_threshold_kmh = float(
+            nav.declare_parameter(
+                'stop_motor_speed_threshold_kmh', 0.072
+            ).value
+        )
+        motion = WhillRouteMotionMonitor(
             nav,
             timeout=timing(nav, 'odom_timeout_sec'),
-            stable_time=timing(nav, 'stop_stable_time_sec')
+            stable_time=timing(nav, 'stop_stable_time_sec'),
+            whill_timeout=timing(nav, 'whill_state_timeout_sec'),
+            motor_speed_threshold_kmh=motor_speed_threshold_kmh,
         )
         gate = RouteSafetyGate(safety, motion, watchdog)
         events.progress.speed_limit = args.initial_speed_limit
