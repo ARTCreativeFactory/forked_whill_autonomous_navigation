@@ -25,9 +25,11 @@ class SystemHealthMonitor(Node):
             float(self.declare_parameter('velocity_command_warning_timeout_sec', 0.4).value),
             float(self.declare_parameter('velocity_manager_status_timeout_sec', 1.5).value))
         self.latest = {}
-        self.topics = ['/alignment_status', '/urg_obstacle_filter/status']
-        if mode == 'ekf':
-            self.topics.append('/wheel_odometry/diagnostics')
+        self.topics = [
+            '/alignment_status',
+            '/urg_obstacle_filter/status',
+            '/wheel_odometry/diagnostics',
+        ]
         qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
                          reliability=ReliabilityPolicy.BEST_EFFORT)
         self.subscriptions_ = [self.create_subscription(DiagnosticArray, topic,

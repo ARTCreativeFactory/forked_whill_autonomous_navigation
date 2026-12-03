@@ -173,6 +173,7 @@ def generate_launch_description():
             'localization_mode': LaunchConfiguration('localization_mode'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
             'prior_3d_map': LaunchConfiguration('prior_3d_map'),
+            'wheel_odom_params_file': LaunchConfiguration('wheel_odom_params_file'),
         }.items(),
     )
 
@@ -389,6 +390,16 @@ def generate_launch_description():
             default_value='slam',
             choices=['slam', 'ekf'],
             description='Local odometry estimation method',
+        ),
+
+        DeclareLaunchArgument(
+            'wheel_odom_params_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('whill_wheel_odometry'),
+                'config',
+                'wheel_odometry.yaml',
+            ]),
+            description='Wheel odometry parameter YAML file',
         ),
 
         system_status_announcer,

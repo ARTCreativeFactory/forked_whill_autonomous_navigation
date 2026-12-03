@@ -72,7 +72,10 @@ ros2 topic echo /wheel_odometry/diagnostics
 
 ## EKFとの接続
 
-`whill_nav2_bringup/launch/components/localization/ekf.launch.py` で本パッケージの launch を include し、`odom_to_base_link.py` は起動しない。`ekf_params_file` の既定値を設定し、既存 EKF の出力リマップ `/odometry/filtered` → `/odom_nav` を維持する。
+`whill_nav2_bringup/launch/components/localization.launch.py`で本パッケージの
+launchを共通includeし、SLAM・EKFの両実機運用で1ノードだけ起動する。EKFでは
+`odom_to_base_link.py`を起動せず、既存の出力リマップ
+`/odometry/filtered` → `/odom_nav`を維持する。
 
 ```python
 wheel_odometry = IncludeLaunchDescription(
@@ -83,7 +86,9 @@ wheel_odometry = IncludeLaunchDescription(
 )
 ```
 
-必要な import は `IncludeLaunchDescription`, `PythonLaunchDescriptionSource`, `PathJoinSubstitution`, `LaunchConfiguration`, `FindPackageShare`。既存の `LaunchDescription` に `wheel_odometry` を追加する。bringup の `package.xml` に `robot_localization` と `whill_wheel_odometry` の実行時依存を追加する。
+共通localization launchは`wheel_odom_params_file`引数を受け付ける。bringupの
+`package.xml`には`robot_localization`と`whill_wheel_odometry`の実行時依存を
+追加する。
 
 ```yaml
 # ekf_params.yaml (既存ファイルの一部)
