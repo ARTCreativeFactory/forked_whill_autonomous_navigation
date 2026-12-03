@@ -1,7 +1,6 @@
 import math
 import time
-
-from mission_route import Progress, MissedPoint, sections, effective_limit, distance, rebuild_section
+from mission_route import Progress, MissedPoint, sections, effective_limit, distance, rebuild_section, protected
 from reference_path import reference_segment, make_path, verify_static_path
 from route_recovery import may_skip
 from waypoint_route_core import route_heading
@@ -188,11 +187,24 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     raise RuntimeError(f'{terminal.id}: recovery pose too far from remaining reference')
                 path = make_path(nav,reference)
                 segment_pub.publish(path)
+                nav.get_logger().info(
+                    f'Start FollowPath: '
+                    f'current=({current[0]:.3f}, {current[1]:.3f}), '
+                    f'goal=({terminal.x:.3f}, {terminal.y:.3f}), '
+                    f'goal_distance={distance(current, section.points[-1]):.3f} m, '
+                    f'poses={len(reference)}, '
+                    f'next_waypoint={pending()[0].id}'
+                )
                 nav.send_path(path,checker)
                 h.release_for_task(nav,gate,manager)
                 try:
                     outcome = h.wait_nav_task(nav,gate,args.max_goal_time,manager,
                                               allow_safety_pause=True,on_progress=observe)
+                    nav.get_logger().info(
+                        f'FollowPath result: {outcome}, '
+                        f'progress={progress.arc:.3f}/{progress.arcs[-1]:.3f} m, '
+                        f'next_waypoint={pending()[0].id}'
+                    )
                 except h.SafetyPause as error:
                     if resumed:
                         raise RuntimeError(f'{terminal.id}: repeated safety fault') from error
@@ -249,7 +261,10 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     break
                 if pending()[0].id == w.id:
                     if not try_skip(w):
-                        raise MissedPoint(w)
+                        raise RuntimeError(
+                            f'FollowPath completed before confirming {w.id}: '
+                            f'progress={progress.arc:.3f}/{progress.arcs[-1]:.3f} m'
+                        )
                     rebuilt = True
                     break
             if rebuilt:
