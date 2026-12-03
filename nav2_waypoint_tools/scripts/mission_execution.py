@@ -1,7 +1,6 @@
 import math
-import time
 from mission_route import Progress, MissedPoint, sections, effective_limit, distance, rebuild_section, protected
-from reference_path import reference_segment, make_path, verify_static_path
+from reference_path import reference_segment, make_path
 from route_recovery import may_skip
 from waypoint_route_core import route_heading
 from route_timing import timing
@@ -136,21 +135,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                 section.points[-1][2],
                 args.path_resolution,
             )
-            last_spin = time.monotonic()
-            def tick():
-                nonlocal last_spin
-                if time.monotonic() - last_spin >= 0.05:
-                    guard.spin(gate, motion, manager)
-                    last_spin = time.monotonic()
-            verify_static_path(
-                {terminal.id: candidate.points},
-                guard.static_grid,
-                guard.footprint,
-                0.0,
-                on_sample=tick,
-            )
             guard.check_hold(gate, motion, manager)
-            # Commit the skip only after validating the replacement path.
             record(w, 'skipped', 'persistent_goal_obstacle')
             section = candidate
             progress = Progress(

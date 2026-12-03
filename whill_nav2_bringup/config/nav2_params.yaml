@@ -47,6 +47,7 @@ controller_server:
       wz_std: 0.30
       temperature: 0.3
       gamma: 0.015
+      max_robot_pose_search_dist: 0.5
       prune_distance: 1.5
       transform_tolerance: 0.2
       reset_period: 1.0
