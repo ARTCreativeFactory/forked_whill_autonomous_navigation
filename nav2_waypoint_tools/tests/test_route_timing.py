@@ -6,7 +6,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'robot_system_monitor'))
-from route_timing import DEFAULTS, declare_route_timing, timing
+from route_timing import DEFAULTS, DISTANCE_DEFAULTS, declare_route_timing, timing, route_limit
 
 
 class FakeNode:
@@ -31,9 +31,8 @@ def test_yaml_and_defaults_match():
     # Reject duplicated parameters.
     assert not (runner_params.keys() & abnormality_params.keys())
     params = {**runner_params, **abnormality_params}
-    # This parameter is declared separately by the Runner.
     params.pop('stop_motor_speed_threshold_kmh')
-    assert params == DEFAULTS
+    assert params == {**DEFAULTS, **DISTANCE_DEFAULTS}
 
 
 def test_override_and_defaults():
@@ -47,3 +46,18 @@ def test_override_and_defaults():
 def test_invalid_threshold_rejected(bad):
     with pytest.raises(ValueError):
         declare_route_timing(FakeNode({'odom_timeout_sec': bad}))
+
+
+def test_route_distance_defaults():
+    node = FakeNode()
+    declare_route_timing(node)
+    assert route_limit(node, 'progress_max_offset_m') == 1.0
+    assert route_limit(node, 'progress_max_jump_m') == 0.5
+
+
+@pytest.mark.parametrize('bad', [0.0, -1.0, float('nan'), float('inf'), True])
+def test_invalid_distance_threshold_rejected(bad):
+    with pytest.raises(ValueError):
+        declare_route_timing(FakeNode({
+            'progress_max_offset_m': bad,
+        }))

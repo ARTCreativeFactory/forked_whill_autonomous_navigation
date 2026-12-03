@@ -25,11 +25,38 @@ DEFAULTS = {
     'action_accept_timeout_sec': 5.0,
 }
 
+DISTANCE_DEFAULTS = {
+    'progress_max_offset_m': 1.0,
+    'progress_max_jump_m': 0.5,
+}
+
 
 def declare_route_timing(node):
     from robot_system_monitor.timing_parameters import declare_seconds
-    node.route_timing = {name: declare_seconds(node, name, default) for name, default in DEFAULTS.items()}
+    from rcl_interfaces.msg import ParameterDescriptor
+    import math
+    node.route_timing = {
+        name: declare_seconds(node, name, default)
+        for name, default in DEFAULTS.items()
+    }
+    node.route_limits = {}
+    for name, default in DISTANCE_DEFAULTS.items():
+        value = node.declare_parameter(
+            name,
+            default,
+            ParameterDescriptor(
+                description='Startup-only distance threshold [m]',
+                read_only=True,
+            ),
+        ).value
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0.0:
+            raise ValueError(f'{name} must be finite and positive')
+        node.route_limits[name] = float(value)
 
 
 def timing(node, name):
     return getattr(node, 'route_timing', DEFAULTS)[name]
+
+
+def route_limit(node, name):
+    return getattr(node, 'route_limits', DISTANCE_DEFAULTS)[name]

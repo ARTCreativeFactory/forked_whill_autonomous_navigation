@@ -57,6 +57,10 @@ waypoint_route_runner:
     odom_timeout_sec: 5.0
     whill_state_timeout_sec: 0.2
 
+    # Route tracking [m]
+    progress_max_offset_m: 1.0
+    progress_max_jump_m: 0.5
+
     # Stop confirmation
     stop_stable_time_sec: 0.5
     stop_confirmation_timeout_sec: 5.0

@@ -4,7 +4,7 @@ import time
 from map_geometry import GridMap
 from mission_route import protected
 from route_timing import timing
-from robot_system_monitor.abnormality_detection import pose_failure_reason, costmap_failure_reasons
+from robot_system_monitor.abnormality_detection import pose_failure_reason, costmap_failure_reasons, costmap_geometry_failure_reason
 
 
 def may_skip(waypoint, count, limit, blocked):
@@ -23,16 +23,13 @@ def planar_transform(point, translation, yaw):
 
 
 def grid_from_costmap(msg):
+    reason = costmap_geometry_failure_reason(msg)
+    if reason is not None:
+        raise RuntimeError(reason)
     m = msg.metadata
-    p, q = m.origin.position, m.origin.orientation
+    p = m.origin.position
     w, h, r = m.size_x, m.size_y, float(m.resolution)
-    if (msg.header.frame_id != 'odom' or not 0 < w*h <= 2_000_000
-            or len(msg.data) != w*h or not math.isfinite(r) or r <= 0
-            or not all(math.isfinite(v) for v in (p.x, p.y, q.x, q.y, q.z, q.w))
-            or max(abs(q.x), abs(q.y), abs(q.z), abs(abs(q.w)-1)) > 1e-5):
-        raise RuntimeError('Invalid local costmap geometry')
-    # GridMap checks the entire padded footprint against lethal cells. Inflation
-    # (1..253) is left to MPPI, not mistaken for positive obstacle evidence.
+    # GridMap checks the entire padded footprint against lethal cells.
     lut = bytes(0 if i == 254 else 205 if i == 255 else 255 for i in range(256))
     raw = bytes(msg.data).translate(lut)
     pixels = b''.join(raw[j*w:(j+1)*w] for j in range(h-1, -1, -1))

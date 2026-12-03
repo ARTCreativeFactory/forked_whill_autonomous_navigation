@@ -112,3 +112,46 @@ def source_age_warning_reason(name, stamp_ns, now_ns, warning_age):
         f'{name}: source age warning '
         f'(age={age:.3f}s, limit={warning_age:.3f}s)'
     )
+
+
+def progress_pose_failure_reason(pose):
+    if not finite_values(*pose):
+        return 'Invalid progress pose'
+    return None
+
+
+def pose_jump_failure_reason(travel, max_jump):
+    if not math.isfinite(travel) or travel > max_jump:
+        return f'Progress pose jump: {travel:.3f} m (limit={max_jump:.3f} m)'
+    return None
+
+
+def reference_offset_failure_reason(offset, max_offset):
+    if not math.isfinite(offset) or offset > max_offset:
+        return f'Progress off reference: {offset:.3f} m (limit={max_offset:.3f} m)'
+    return None
+
+
+def recovery_offset_failure_reason(offset, max_offset):
+    if not math.isfinite(offset) or offset > max_offset:
+        return (
+            f'recovery pose too far from remaining reference '
+            f'(offset={offset:.3f} m, limit={max_offset:.3f} m)'
+        )
+    return None
+
+
+def waypoint_speed_failure_reason(speed, limit, tolerance):
+    if not math.isfinite(speed) or speed > limit + tolerance:
+        return (
+            f'actual speed exceeds waypoint limit '
+            f'(speed={speed:.3f} m/s, limit={limit:.3f} m/s, '
+            f'tolerance={tolerance:.3f} m/s)'
+        )
+    return None
+
+
+def recovery_attempt_failure_reason(attempts, max_attempts):
+    if attempts >= max_attempts:
+        return f'recovery attempts exhausted ({attempts}/{max_attempts})'
+    return None

@@ -10,12 +10,6 @@ from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 
 
-def diagnostic_level(status):
-    # ROS 2 Humble may represent DiagnosticStatus.level as bytes.
-    level = status.level
-    return int.from_bytes(level, 'little') if isinstance(level, bytes) else level
-
-
 def require_healthy(gate, context):
     reasons = gate.failure_reasons()
     if reasons:
@@ -72,7 +66,6 @@ class LocalizationHealthGate:
         for status in msg.status:
             if status.name != 'lidar_localization_ros2/alignment':
                 continue
-            values = {item.key: item.value for item in status.values}
             reason = alignment_status_failure_reason(status)
             self.valid = reason is None
             self.invalid_reason = reason or ''
