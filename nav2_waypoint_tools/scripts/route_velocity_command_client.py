@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-
 import json
 import math
 import time
@@ -12,6 +11,12 @@ from nav2_msgs.msg import SpeedLimit
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from route_timing import timing
+from robot_system_monitor.abnormality_detection import (
+    released_route_safety_latched,
+    service_response_failure_reason,
+    service_response_timeout_reason,
+    speed_limit_is_valid,
+)
 
 
 class VelocityCommandClient:
@@ -45,7 +50,7 @@ class VelocityCommandClient:
         self.sent_at = None
         self.timer = None
 
-        if not math.isfinite(self.speed_limit) or self.speed_limit <= 0.0:
+        if not speed_limit_is_valid(self.speed_limit):
             raise ValueError('Invalid initial speed limit')
 
         self.client = node.create_client(
@@ -68,12 +73,11 @@ class VelocityCommandClient:
     def on_status(self, msg):
         try:
             status = json.loads(msg.data)
-            if (not self.hold and self.release_sequence is not None
-                    and status.get('route_session') == self.session
-                    and type(status.get('route_sequence')) is int
-                    and status['route_sequence'] >= self.release_sequence
-                    and status.get('route_hold') is False
-                    and status.get('safety_latched') is True):
+            if released_route_safety_latched(
+                    status,
+                    self.hold,
+                    self.release_sequence,
+                    self.session):
                 self.safety_latched = True
         except (ValueError, TypeError, AttributeError):
             pass
@@ -120,24 +124,23 @@ class VelocityCommandClient:
     def _poll(self):
         if self.pending is None:
             return
-
-        if time.monotonic() - self.sent_at > self.response_timeout:
-            self.fault = 'Watchdog response timeout'
+        reason = service_response_timeout_reason(
+            self.sent_at,
+            time.monotonic(),
+            self.response_timeout,
+        )
+        if reason is not None:
+            self.fault = reason
             self.pending = None
             return
-
         if self.pending.done():
             try:
                 response = self.pending.result()
-
-                if response is None:
-                    self.fault = 'Watchdog returned no response'
-                elif not response.result.successful:
-                    self.fault = response.result.reason
-
+                reason = service_response_failure_reason(response)
+                if reason is not None:
+                    self.fault = reason
             except Exception as error:
                 self.fault = f'Watchdog communication failed: {error}'
-
             self.pending = None
 
     def _wait_response(self):
@@ -196,7 +199,7 @@ class VelocityCommandClient:
             self._wait_response()
             if speed_limit is not None:
                 value = float(speed_limit)
-                if not math.isfinite(value) or value <= 0.0:
+                if not speed_limit_is_valid(value):
                     raise ValueError('Invalid route speed limit')
                 self.speed_limit = value
             if hold is not None:

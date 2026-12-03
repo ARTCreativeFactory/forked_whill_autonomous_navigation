@@ -310,3 +310,102 @@ def stationary_duration_confirmed(stationary_since, last_time, stable_time):
         and last_time is not None
         and last_time - stationary_since >= stable_time
     )
+
+
+def velocity_command_failure_reason(msg, axis_tolerance=1e-6):
+    values = (
+        msg.linear.x, msg.linear.y, msg.linear.z,
+        msg.angular.x, msg.angular.y, msg.angular.z,
+    )
+    if not finite_values(*values):
+        return 'non-finite command'
+    unsupported = (
+        msg.linear.y, msg.linear.z,
+        msg.angular.x, msg.angular.y,
+    )
+    if any(abs(v) > axis_tolerance for v in unsupported):
+        return 'unsupported command axis'
+    return None
+
+
+def velocity_command_is_valid(command, last_received, now, timeout):
+    return (
+        command is not None
+        and reception_failure_reason(last_received, now, timeout) is None
+    )
+
+
+def speed_limit_is_valid(value, maximum=None):
+    return (
+        type(value) is float
+        and math.isfinite(value)
+        and value > 0.0
+        and (maximum is None or value <= maximum)
+    )
+
+
+def route_session_is_valid(route_update, session, sequence, now, timeout):
+    if route_update is None:
+        return False
+    received_session, received_sequence, received_at = route_update
+    return (
+        received_session == session
+        and received_sequence == sequence
+        and reception_failure_reason(received_at, now, timeout) is None
+    )
+
+
+def route_session_failure_reason(session, sequence):
+    if not isinstance(session, str) or not session or len(session) > 64:
+        return 'Invalid route session'
+    if type(sequence) is not int or sequence < 0:
+        return 'Invalid route sequence'
+    return None
+
+
+def motion_is_inhibited(hold, route_valid, safety_valid, command_valid):
+    return hold or not route_valid or not safety_valid or not command_valid
+
+
+def velocity_status_failure_reason(data):
+    if not isinstance(data, dict) or data.get('schema_version') != 1:
+        return 'unknown status schema'
+    keys = (
+        'route_hold',
+        'route_valid',
+        'command_valid',
+        'localization_valid',
+        'safety_latched',
+        'inhibited',
+    )
+    for key in keys:
+        if type(data.get(key)) is not bool:
+            return f'invalid {key}'
+    return None
+
+
+def released_route_safety_latched(status, hold, release_sequence, session):
+    return (
+        isinstance(status, dict)
+        and not hold
+        and release_sequence is not None
+        and status.get('route_session') == session
+        and type(status.get('route_sequence')) is int
+        and status['route_sequence'] >= release_sequence
+        and status.get('route_hold') is False
+        and status.get('safety_latched') is True
+    )
+
+
+def service_response_failure_reason(response):
+    if response is None:
+        return 'Watchdog returned no response'
+    if not response.result.successful:
+        return response.result.reason
+    return None
+
+
+def service_response_timeout_reason(sent_at, now, timeout):
+    if reception_failure_reason(sent_at, now, timeout) is not None:
+        return 'Watchdog response timeout'
+    return None

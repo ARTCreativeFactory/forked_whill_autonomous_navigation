@@ -52,20 +52,13 @@ class UrgHealthGate:
             if status.name in ('urg_obstacle_filter/left', 'urg_obstacle_filter/right')
         }
 
-    def failure_reasons(self):
-        if self.last_at is None:
-            return ['URG: /urg_obstacle_filter/status not received']
-        reasons = []
-        age = time.monotonic() - self.last_at
-        if age > self.timeout:
-            reasons.append(f'URG: diagnostics stale (age={age:.3f}s, limit={self.timeout:.3f}s)')
-        for side in ('left', 'right'):
-            status = self.statuses.get(side)
-            if status is None:
-                reasons.append(f'URG {side}: diagnostic missing')
-            elif diagnostic_level(status) != 0:
-                reasons.append(f'URG {side}: level={diagnostic_level(status)}, message={status.message!r}')
-        return reasons
+     def failure_reasons(self):
+        return urg_failure_reasons(
+            self.statuses,
+            self.last_at,
+            time.monotonic(),
+            self.timeout,
+        )
 
     def healthy(self):
         return not self.failure_reasons()
@@ -92,10 +85,13 @@ class LocalizationHealthGate:
             return
 
     def failure_reasons(self):
-        return urg_failure_reasons(
-            self.statuses,
-            self.last_at,
+        return localization_failure_reasons(
+            self.last_received,
+            self.last_stamp,
+            self.valid,
+            self.invalid_reason,
             time.monotonic(),
+            self.node.get_clock().now().nanoseconds,
             self.timeout,
         )
 
@@ -177,6 +173,7 @@ class WheelOdometryHealthGate:
         self.last_received = self.last_stamp = None
         self.invalid_reason = 'diagnostics not received'
         self.odom = StampedInputGate(node, Odometry, '/wheel_odom', validate, timeout)
+        self.odom = StampedInputGate(node, Odometry, '/wheel_odom', wheel_twist_failure_reason, timeout)
         self.subscription = node.create_subscription(
             DiagnosticArray, '/wheel_odometry/diagnostics', self.callback, 10)
 
@@ -258,12 +255,6 @@ class RobotMotionMonitor:
             self.invalid_reason = reason
             return
         if reception_failure_reason(self.last_received, now, self.timeout) is not None:
-            self.stationary_since = None
-        if self.last_stamp is not None and stamp <= self.last_stamp:
-            self.stationary_since = self.last_received = None
-            self.invalid_reason = f'/odom_nav timestamp did not advance (stamp_ns={stamp}, previous_ns={self.last_stamp})'
-            return
-        if self.last_received is None or now - self.last_received > self.timeout:
             self.stationary_since = None
         self.last_stamp, self.last_received, self.invalid_reason = stamp, now, None
         self.linear_speed = math.hypot(*values[:3])
