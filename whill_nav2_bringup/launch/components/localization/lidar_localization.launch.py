@@ -32,7 +32,7 @@ def generate_launch_description():
                 'use_continuous_time_deskew': False,
 
                 # Local prior map
-                'enable_local_map_crop': True,
+                'enable_local_map_crop': False,
                 'local_map_radius': 20.0,
                 'local_map_update_distance': 5.0,
                 'local_map_min_points': 100,
