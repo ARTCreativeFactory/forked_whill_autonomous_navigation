@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import math
 import time
+from .abnormality_detection import (finite_values, timestamp_failure_reason, reception_failure_reason)
 from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
@@ -119,13 +120,13 @@ class StampedInputGate:
     def callback(self, msg):
         now = time.monotonic()
         stamp = Time.from_msg(msg.header.stamp).nanoseconds
+        now_ns = self.node.get_clock().now().nanoseconds
         reason = self.validator(msg)
-        if stamp <= 0:
-            reason = 'invalid timestamp'
-        elif self.last_stamp is not None and stamp <= self.last_stamp:
-            reason = 'timestamp did not advance'
-        elif not 0 <= (self.node.get_clock().now().nanoseconds - stamp) * 1e-9 <= self.timeout:
-            reason = 'source timestamp outside freshness window'
+        timestamp_reason = timestamp_failure_reason(
+            stamp, now_ns, self.timeout, self.last_stamp,
+        )
+        if timestamp_reason is not None:
+            reason = timestamp_reason
         if reason is not None:
             self.invalid_reason = reason
             self.last_received = None
@@ -136,14 +137,17 @@ class StampedInputGate:
     def failure_reasons(self):
         if self.last_received is None or self.last_stamp is None:
             return [f'{self.topic}: {self.invalid_reason}']
-        reasons = []
-        age = time.monotonic() - self.last_received
-        source_age = (self.node.get_clock().now().nanoseconds - self.last_stamp) * 1e-9
-        if age > self.timeout:
-            reasons.append(f'{self.topic}: reception stale ({age:.3f}s)')
-        if not 0 <= source_age <= self.timeout:
-            reasons.append(f'{self.topic}: source timestamp outside freshness window ({source_age:.3f}s)')
-        return reasons
+        reasons = [
+            reception_failure_reason(
+                self.last_received, time.monotonic(), self.timeout,
+            ),
+            timestamp_failure_reason(
+                self.last_stamp,
+                self.node.get_clock().now().nanoseconds,
+                self.timeout,
+            ),
+        ]
+        return [f'{self.topic}: {reason}' for reason in reasons if reason is not None]
 
     def healthy(self):
         return not self.failure_reasons()

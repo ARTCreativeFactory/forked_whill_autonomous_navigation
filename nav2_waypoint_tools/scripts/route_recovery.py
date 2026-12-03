@@ -1,10 +1,10 @@
 import math
 from pathlib import Path
 import time
-
 from map_geometry import GridMap
 from mission_route import protected
 from route_timing import timing
+from robot_system_monitor.abnormality_detection import pose_failure_reason
 
 
 def may_skip(waypoint, count, limit, blocked):
@@ -122,8 +122,14 @@ class RouteRecovery:
         tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
         p, q = tf.transform.translation, tf.transform.rotation
         pose = (p.x, p.y, self.yaw_of(q))
-        if not 0 <= self.age(tf.header.stamp) <= timing(self.nav, 'recovery_pose_tf_timeout_sec') or not all(math.isfinite(v) for v in pose):
-            raise RuntimeError('Robot pose invalid or stale')
+        reason = pose_failure_reason(
+            pose,
+            Time.from_msg(tf.header.stamp).nanoseconds,
+            self.nav.get_clock().now().nanoseconds,
+            timing(self.nav, 'recovery_pose_tf_timeout_sec'),
+        )
+        if reason is not None:
+            raise RuntimeError(f'Robot pose invalid or stale: {reason}')
         return pose
 
     def snapshot(self, gate, motion, watchdog):
