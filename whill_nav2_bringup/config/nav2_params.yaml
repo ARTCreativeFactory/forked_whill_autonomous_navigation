@@ -34,9 +34,9 @@ controller_server:
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
       motion_model: "DiffDrive"
-      time_steps: 80
+      time_steps: 56
       model_dt: 0.10
-      batch_size: 400
+      batch_size: 1000
       iteration_count: 1
       vx_max: 0.50
       vx_min: -0.15

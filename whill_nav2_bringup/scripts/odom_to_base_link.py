@@ -67,8 +67,8 @@ class OdometryToBaseLink(Node):
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.broadcaster = TransformBroadcaster(self)
-        self.publisher = self.create_publisher(Odometry, self.output_topic, 20)
-        self.subscriber = self.create_subscription(Odometry, self.input_topic, self.on_odometry, 20)
+        self.publisher = self.create_publisher(Odometry, self.output_topic, 1)
+        self.subscriber = self.create_subscription(Odometry, self.input_topic, self.on_odometry, 1)
         self.missing_tf_warned = False
         self.missing_cov_warned = False
 
