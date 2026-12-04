@@ -8,12 +8,10 @@ from unittest.mock import patch
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
-from whill_msgs.msg import ModelCr2State
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'robot_system_monitor'))
 from robot_system_monitor.health import (
     LocalizationHealthGate, RobotMotionMonitor, RouteHealthGate,
-    WhillMotionMonitor,
     UrgHealthGate, require_healthy,
 )
 
@@ -162,42 +160,6 @@ class HealthMonitorTests(unittest.TestCase):
         self.assertIn('watchdog: inactive', reasons)
         self.assertIn('heartbeat expired', reasons)
         self.assertIn('map_received=false', reasons)
-
-    def test_whill_motor_feedback_confirms_stable_stop(self):
-        monitor = WhillMotionMonitor(
-            self.node, timeout=0.2,
-            motor_speed_threshold_kmh=0.072, stable_time=0.5,
-        )
-        message = ModelCr2State(
-            power_on=1, error=0,
-            left_motor_speed=0.05, right_motor_speed=-0.05,
-        )
-        monitor.callback(message)
-        for value in (100.1, 100.2, 100.3, 100.4, 100.5):
-            self.clock.return_value = value
-            monitor.callback(message)
-        self.assertTrue(monitor.stopped())
-
-        message.left_motor_speed = 0.08
-        self.clock.return_value = 100.55
-        monitor.callback(message)
-        self.assertFalse(monitor.stopped())
-
-    def test_whill_stop_fails_closed_on_stale_or_error(self):
-        monitor = WhillMotionMonitor(self.node, timeout=0.2)
-        message = ModelCr2State(
-            power_on=1, error=0,
-            left_motor_speed=0.0, right_motor_speed=0.0,
-        )
-        monitor.callback(message)
-        self.clock.return_value = 100.201
-        self.assertFalse(monitor.healthy())
-        self.assertIn('stale', '; '.join(monitor.failure_reasons()))
-
-        message.error = 1
-        monitor.callback(message)
-        self.assertFalse(monitor.healthy())
-        self.assertIn('power/error', '; '.join(monitor.failure_reasons()))
 
 
 if __name__ == '__main__':

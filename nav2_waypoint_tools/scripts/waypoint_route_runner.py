@@ -37,8 +37,6 @@ from robot_system_monitor.health import WhillRouteMotionMonitor, require_healthy
 from robot_system_monitor.safety_client import SafetyClient
 from mission_execution import execute_mission
 from mission_route import protected
-from road_stop_client import RoadStopClient
-from road_stop_events import load_road_stop_events
 from types import SimpleNamespace
 
 
@@ -377,7 +375,6 @@ def parse_args():
     parser = argparse.ArgumentParser(description='Safe map-based waypoint route execution')
     parser.add_argument('--route', type=Path, required=True, help='Saved YAML route')
     parser.add_argument('--map-yaml', type=Path, required=True, help='Static occupancy map YAML')
-    parser.add_argument('--stop-events', type=Path, help='Mandatory road-stop event YAML')
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
@@ -429,28 +426,15 @@ def main():
     params_file = args.nav2_params.expanduser().resolve()
     route = load_route(args.route, str(map_file))
     route.validate(require_goals=True)
-    road_stop_config = (
-        load_road_stop_events(args.stop_events, route, map_file)
-        if args.stop_events is not None else None
-    )
-    mandatory_stop_waypoints = (
-        road_stop_config.waypoint_ids
-        if road_stop_config is not None else ()
-    )
-    if args.execute and (
-            any(w.wait_for_input for w in route.waypoints)
-            or mandatory_stop_waypoints):
+    if args.execute and any(w.wait_for_input for w in route.waypoints):
         if not sys.stdin.isatty():
             raise RuntimeError(
-                'Wait points and road stops require an interactive terminal'
+                'Routes with wait points require an interactive terminal'
             )
     grid = load_grid_map(map_file)
     footprint = load_footprint(params_file)
     filtered, skipped = filter_unsafe_route(route, grid, footprint, args.clearance)
-    if any(
-            protected(w, mandatory_stop_waypoints)
-            and w.id in {entry['id'] for entry in skipped}
-            for w in route.waypoints):
+    if any(protected(w) and w.id in {entry['id'] for entry in skipped} for w in route.waypoints):
         raise ValueError('Static filtering excluded a protected waypoint')
     print(f'Route: {len(route.waypoints)} points; map-safe: {len(filtered.waypoints)}; skipped: {len(skipped)}')
     for entry in skipped:
@@ -492,7 +476,6 @@ def main():
     tf_buffer = Buffer()
     tf_listener = TransformListener(tf_buffer, nav, spin_thread=False)
     watchdog = None
-    road_stops = None
     motion = None
     results = [{'id': s['id'], 'status': 'skipped', 'reason': s['reason']} for s in skipped]
     preflight_skips = {entry['id']: entry for entry in results}
@@ -526,10 +509,6 @@ def main():
         events.publish_status()
         wait_for_gate(nav, gate)
         wait_stopped(nav, gate, motion)
-        if road_stop_config is not None and road_stop_config.events:
-            road_stops = RoadStopClient(
-                nav, events.mission_id, road_stop_config
-            )
 
         connection_guard = RouteRecovery(nav, tf_buffer, grid, footprint, args.clearance, args)
         wait_for_gate(nav, gate)
@@ -548,8 +527,7 @@ def main():
         )
         execute_mission(nav, gate, motion, watchdog, events,
                         connection_guard, filtered, args, controller_params,
-                        results, preflight_skips, tf_buffer, helpers,
-                        road_stops)
+                        results, preflight_skips, tf_buffer, helpers)
         events.set_phase('finalizing')
         if watchdog is not None:
             watchdog.set_hold(True)
@@ -587,8 +565,6 @@ def main():
         })
         return 1
     finally:
-        if road_stops is not None:
-            road_stops.close()
         if watchdog is not None:
             watchdog.stop_updates()
         if events is not None:

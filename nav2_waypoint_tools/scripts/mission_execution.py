@@ -5,11 +5,9 @@ from route_recovery import may_skip
 from waypoint_route_core import route_heading
 from route_timing import timing
 from robot_system_monitor.health import require_healthy
-from road_stop_client import RoadStopHold
 
 
-def build_mission(nav, guard, gate, motion, manager, route, args,
-                  mandatory_stop_waypoints=()):
+def build_mission(nav, guard, gate, motion, manager, route, args):
     guard.check_hold(gate, motion, manager)
     current = guard.current_pose()
     segments = {}
@@ -25,24 +23,16 @@ def build_mission(nav, guard, gate, motion, manager, route, args,
         current = target
         guard.spin(gate, motion, manager)
     guard.check_hold(gate, motion, manager)
-    return sections(
-        route.waypoints, segments, mandatory_stop_waypoints
-    )
+    return sections(route.waypoints, segments)
 
 
 def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     args, controller_params, results, preflight_skips,
-                    tf_buffer, helpers, road_stops=None):
+                    tf_buffer, helpers):
     h = helpers
     checker = controller_params['goal_checker_plugins'][0]
     goal_tol = float(controller_params[checker]['xy_goal_tolerance'])
-    mandatory_stop_waypoints = (
-        road_stops.events.waypoint_ids if road_stops is not None else ()
-    )
-    mission = build_mission(
-        nav, guard, gate, motion, manager, filtered, args,
-        mandatory_stop_waypoints,
-    )
+    mission = build_mission(nav, guard, gate, motion, manager, filtered, args)
     from nav_msgs.msg import Path as NavPath
     from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
     qos = QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
@@ -65,10 +55,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
 
     for section in mission:
         terminal = section.marks[-1][0]
-        road_stop_event = (
-            road_stops.event_for_waypoint(terminal.id)
-            if road_stops is not None else None
-        )
         progress = Progress(section,args.control_point_tolerance)
         pending = lambda: [w for w,_ in section.marks[progress.cursor:]]
         events.set_phase('planning',terminal.id)
@@ -90,16 +76,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
             nonlocal nominal
             pose = guard.current_pose()
             progress.update(pose)
-            if road_stop_event is not None:
-                remaining = max(
-                    0.0, progress.arcs[-1] - progress.arc
-                )
-                road_stops.activate_if_due(
-                    road_stop_event, remaining
-                )
-                stop_limit = road_stops.poll(nominal)
-                if stop_limit is not None:
-                    set_limit(stop_limit)
             while True:
                 try:
                     w = progress.next_visit(pose)
@@ -107,7 +83,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     w = error.waypoint
 
                     if (not args.enable_route_recovery
-                            or protected(w, mandatory_stop_waypoints)
+                            or protected(w)
                             or consecutive_skips >= args.max_consecutive_skips):
                         raise
                     nav.get_logger().warning(
@@ -133,8 +109,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
         def try_skip(w):
             nonlocal section, progress, retries
             if not args.enable_route_recovery:
-                return False
-            if protected(w, mandatory_stop_waypoints):
                 return False
             if not may_skip(
                     w, consecutive_skips,
@@ -181,12 +155,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
             current = h.check_current_pose(guard,gate,motion,manager)
             try:
                 observe()
-            except RoadStopHold:
-                manager.set_hold(True)
-                road_stops.wait_for_resume(
-                    nav, gate, motion, manager, h.wait_stopped
-                )
-                observe()
             except MissedPoint as error:
                 if not try_skip(error.waypoint):
                     raise
@@ -222,16 +190,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                         f'progress={progress.arc:.3f}/{progress.arcs[-1]:.3f} m, '
                         f'next_waypoint={pending()[0].id}'
                     )
-                except RoadStopHold:
-                    manager.set_hold(True)
-                    if not nav.cancel_and_confirm():
-                        raise RuntimeError(
-                            'Mandatory stop: cancellation not confirmed'
-                        )
-                    road_stops.wait_for_resume(
-                        nav, gate, motion, manager, h.wait_stopped
-                    )
-                    outcome = 'succeeded'
                 except h.SafetyPause as error:
                     if resumed:
                         raise RuntimeError(f'{terminal.id}: repeated safety fault') from error
@@ -247,11 +205,6 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                         raise
                     continue
                 h.wait_stopped(nav,gate,motion)
-            if (outcome == 'succeeded' and road_stops is not None
-                    and road_stops.active_event is not None):
-                road_stops.wait_for_resume(
-                    nav, gate, motion, manager, h.wait_stopped
-                )
             if outcome != 'succeeded':
                 if not args.enable_route_recovery:
                     raise RuntimeError(
