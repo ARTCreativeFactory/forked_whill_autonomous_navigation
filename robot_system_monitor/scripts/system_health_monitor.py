@@ -2,14 +2,14 @@
 """Read-only diagnostics aggregation. No control topic or service is written."""
 import math
 import time
-
 import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.time import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from robot_system_monitor.health import diagnostic_level
+from robot_system_monitor.abnormality_detection import diagnostic_level
+from robot_system_monitor.timing_parameters import declare_required_float
 from robot_system_monitor.velocity_command_health import VelocityCommandHealth
 
 
@@ -17,13 +17,19 @@ class SystemHealthMonitor(Node):
     def __init__(self):
         super().__init__('system_health_monitor')
         mode = self.declare_parameter('localization_mode', 'slam').value
-        self.warning_age = float(self.declare_parameter('localization_warning_age_sec', 0.3).value)
-        self.receive_timeout = float(self.declare_parameter('diagnostic_receive_timeout_sec', 1.5).value)
-        if mode not in ('slam', 'ekf') or not all(math.isfinite(v) and v > 0 for v in (self.warning_age, self.receive_timeout)):
-            raise ValueError('Invalid health-monitor configuration')
-        self.velocity_health = VelocityCommandHealth(self,
-            float(self.declare_parameter('velocity_command_warning_timeout_sec', 0.4).value),
-            float(self.declare_parameter('velocity_manager_status_timeout_sec', 1.5).value))
+        if mode not in ('slam', 'ekf'):
+            raise ValueError('Invalid localization mode')
+        self.warning_age = declare_required_float(self, 'localization_warning_age_sec')
+        self.receive_timeout = declare_required_float(self, 'diagnostic_receive_timeout_sec')
+        command_timeout = declare_required_float(self, 'velocity_command_warning_timeout_sec')
+        status_timeout = declare_required_float(self, 'velocity_manager_status_timeout_sec')
+        axis_tolerance = declare_required_float(self, 'unsupported_velocity_axis_tolerance', allow_zero=True)
+        self.velocity_health = VelocityCommandHealth(
+            self,
+            command_timeout=command_timeout,
+            status_timeout=status_timeout,
+            axis_tolerance=axis_tolerance,
+        )
         self.latest = {}
         self.topics = ['/alignment_status', '/urg_obstacle_filter/status']
         if mode == 'ekf':

@@ -20,14 +20,8 @@ def generate_launch_description():
         parameters=[
             LaunchConfiguration('announcer_params_file'),
             {
-                'enable_speech': ParameterValue(
-                    LaunchConfiguration('enable_voice_announcements'),
-                    value_type=bool,
-                ),
-                'use_sim_time': ParameterValue(
-                    LaunchConfiguration('use_sim_time'),
-                    value_type=bool,
-                ),
+                'enable_speech': ParameterValue(LaunchConfiguration('enable_voice_announcements'), value_type=bool),
+                'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
             },
         ],
     )
@@ -184,10 +178,13 @@ def generate_launch_description():
         executable='system_health_monitor.py',
         name='system_health_monitor',
         output='screen',
-        parameters=[LaunchConfiguration('system_health_params_file'), {
-            'localization_mode': LaunchConfiguration('localization_mode'),
-            'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
-        }],
+        parameters=[
+            LaunchConfiguration('abnormality_params_file'),
+            {
+                'localization_mode': LaunchConfiguration('localization_mode'),
+                'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+            }
+        ],
     )
 
     navigation_safety_controller = Node(
@@ -195,10 +192,13 @@ def generate_launch_description():
         executable='navigation_safety_controller.py',
         name='navigation_safety_controller',
         output='screen',
-        parameters=[LaunchConfiguration('navigation_safety_params_file'), {
+        parameters=[
+            LaunchConfiguration('abnormality_params_file'),
+            {
             'localization_mode': LaunchConfiguration('localization_mode'),
             'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
-        }],
+            }
+        ],
     )
 
     velocity_command_manager = Node(
@@ -206,9 +206,13 @@ def generate_launch_description():
         executable='velocity_command_manager.py',
         name='velocity_command_manager',
         output='screen',
-        parameters=[LaunchConfiguration('velocity_command_manager_params_file'), {
-            'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
-        }],
+        parameters=[
+            LaunchConfiguration('velocity_command_manager_params_file'),
+            LaunchConfiguration('abnormality_params_file'),
+            {
+                'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool),
+            }
+        ],
     )
 
     # =========================================================
@@ -270,83 +274,61 @@ def generate_launch_description():
     # Launch
     # =========================================================
     return LaunchDescription([
-        DeclareLaunchArgument('enable_web_monitor', default_value='false'),
-        DeclareLaunchArgument('web_monitor_route_yaml', default_value=''),
-        DeclareLaunchArgument('web_monitor_bind_address', default_value='127.0.0.1'),
-        DeclareLaunchArgument('web_monitor_port', default_value='8765'),
-        DeclareLaunchArgument('web_monitor_enable_costmap', default_value='false'),
-
+        DeclareLaunchArgument(
+            'enable_web_monitor',
+            default_value='false'
+        ),
+        DeclareLaunchArgument(
+            'web_monitor_route_yaml',
+            default_value=''
+        ),
+        DeclareLaunchArgument(
+            'web_monitor_bind_address',
+            default_value='127.0.0.1'
+        ),
+        DeclareLaunchArgument(
+            'web_monitor_port',
+            default_value='8765'
+        ),
+        DeclareLaunchArgument(
+            'web_monitor_enable_costmap',
+            default_value='false'
+        ),
         DeclareLaunchArgument(
             'enable_voice_announcements',
             default_value='true',
-            description='Enable voice status announcements',
+            description='Enable voice status announcements'
         ),
-
         DeclareLaunchArgument(
             'announcer_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('robot_system_monitor'),
-                'config',
-                'system_status_announcer.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('robot_system_monitor'), 'config', 'system_status_announcer.yaml']),
             description='System status announcer parameter file',
         ),
-
         DeclareLaunchArgument(
             'os2_64_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('whill_nav2_bringup'),
-                'config',
-                'os2_64_params.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('whill_nav2_bringup'), 'config', 'os2_64_params.yaml']),
             description='OS2-64 parameter YAML file',
         ),
-
         DeclareLaunchArgument(
             'urg_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('whill_nav2_bringup'),
-                'config',
-                'urg_params.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('whill_nav2_bringup'), 'config', 'urg_params.yaml']),
             description='URG parameter YAML file',
         ),
-
         DeclareLaunchArgument(
             'nav2_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('whill_nav2_bringup'),
-                'config',
-                'nav2_params.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('whill_nav2_bringup'), 'config', 'nav2_params.yaml']),
             description='Nav2 parameter YAML file',
         ),
-
         DeclareLaunchArgument(
-            'system_health_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('robot_system_monitor'), 'config', 'system_health_params.yaml',
-            ]),
-            description='Observation-only health monitor parameters',
+            'abnormality_params_file',
+            default_value=PathJoinSubstitution([FindPackageShare('robot_system_monitor'), 'config', 'abnormality_params.yaml']),
+            description='Unified abnormality detection parameters',
         ),
-        DeclareLaunchArgument(
-            'navigation_safety_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('robot_system_monitor'), 'config', 'navigation_safety_params.yaml',
-            ]),
-            description='Navigation safety controller parameters',
-        ),
-
         DeclareLaunchArgument(
             'velocity_command_manager_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('velocity_command_manager'),
-                'config',
-                'velocity_command_manager_params.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('velocity_command_manager'), 'config', 'velocity_command_manager_params.yaml']),
             description='CmdVel Watchdog parameter YAML file',
         ),
-
         DeclareLaunchArgument(
             'enable_performance_monitor',
             default_value='true',
@@ -354,36 +336,27 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'performance_monitor_params_file',
-            default_value=PathJoinSubstitution([
-                FindPackageShare('robot_system_monitor'),
-                'config',
-                'system_performance_monitor.yaml',
-            ]),
+            default_value=PathJoinSubstitution([FindPackageShare('robot_system_monitor'), 'config', 'system_performance_monitor.yaml']),
             description='Performance monitor parameter YAML file',
         ),
-
         DeclareLaunchArgument(
             'use_rviz',
             default_value='true',
             description='Launch RViz',
         ),
-
         DeclareLaunchArgument(
             'prior_2d_map',
             description='Absolute path to 2D occupancy grid map YAML',
         ),
-        
         DeclareLaunchArgument(
             'prior_3d_map',
             description='Absolute path to prior 3D point cloud map',
         ),
-
         DeclareLaunchArgument(
             'use_sim_time',
             default_value='false',
             description='Use simulation clock',
         ),
-
         DeclareLaunchArgument(
             'localization_mode',
             default_value='slam',
@@ -393,7 +366,6 @@ def generate_launch_description():
 
         system_status_announcer,
         web_monitor,
-
         whill_driver,
         static_tf,
         os2_64,

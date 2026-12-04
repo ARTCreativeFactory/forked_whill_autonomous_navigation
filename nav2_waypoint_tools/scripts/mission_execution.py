@@ -3,8 +3,9 @@ from mission_route import Progress, MissedPoint, sections, effective_limit, dist
 from reference_path import reference_segment, make_path
 from route_recovery import may_skip
 from waypoint_route_core import route_heading
-from route_timing import timing
+from route_timing import timing, route_limit
 from robot_system_monitor.health import require_healthy
+from robot_system_monitor.abnormality_detection import recovery_offset_failure_reason, waypoint_speed_failure_reason, recovery_attempt_failure_reason
 
 
 def build_mission(nav, guard, gate, motion, manager, route, args):
@@ -45,6 +46,17 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
         events.send('skipped',entry['id'],entry['reason'])
     nominal = args.initial_speed_limit
     consecutive_skips = 0
+    recovery_attempts = route_limit(nav, 'recovery_attempts')
+    max_consecutive_skips = route_limit(nav, 'max_consecutive_skips')
+    recovery_max_offset = route_limit(nav, 'recovery_max_offset_m')
+
+    def create_progress(section):
+        return Progress(
+            section,
+            args.control_point_tolerance,
+            max_offset=route_limit(nav, 'progress_max_offset_m'),
+            max_jump=route_limit(nav, 'progress_max_jump_m'),
+        )
 
     def set_limit(limit):
         if manager.speed_limit != limit:
@@ -55,7 +67,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
 
     for section in mission:
         terminal = section.marks[-1][0]
-        progress = Progress(section,args.control_point_tolerance)
+        progress = create_progress(section)
         pending = lambda: [w for w,_ in section.marks[progress.cursor:]]
         events.set_phase('planning',terminal.id)
         manager.set_hold(True)
@@ -84,7 +96,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
 
                     if (not args.enable_route_recovery
                             or protected(w)
-                            or consecutive_skips >= args.max_consecutive_skips):
+                            or consecutive_skips >= max_consecutive_skips):
                         raise
                     nav.get_logger().warning(
                         f'{w.id}: skipped after passing reference; '
@@ -95,8 +107,14 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                     continue
                 if w is None:
                     break
-                if w.speed_limit_mps is not None and motion.linear_speed > w.speed_limit_mps+motion.linear_threshold:
-                    raise RuntimeError(f'{w.id}: actual speed exceeds waypoint limit')
+                if w.speed_limit_mps is not None:
+                    reason = waypoint_speed_failure_reason(
+                    motion.linear_speed,
+                    w.speed_limit_mps,
+                    motion.linear_threshold,
+                    )
+                    if reason is not None:
+                        raise RuntimeError(f'{w.id}: {reason}')
                 record(w, 'reached')
                 progress.advance(w)
                 if w.speed_limit_mps is not None:
@@ -112,7 +130,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                 return False
             if not may_skip(
                     w, consecutive_skips,
-                    args.max_consecutive_skips, blocked=True):
+                    max_consecutive_skips, blocked=True):
                 return False
             # Only the next unvisited intermediate waypoint may be skipped.
             remaining = pending()
@@ -138,9 +156,7 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
             guard.check_hold(gate, motion, manager)
             record(w, 'skipped', 'persistent_goal_obstacle')
             section = candidate
-            progress = Progress(
-                section, args.control_point_tolerance,
-            )
+            progress = create_progress(section)
             retries = 0
             set_limit(effective_limit(nominal, pending()))
             segment_pub.publish(make_path(nav, section.points))
@@ -167,9 +183,15 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
             else:
                 if len(reference) < 2 or progress.arcs[-1] <= 1e-9:
                     raise RuntimeError(f'{terminal.id}: degenerate reference and endpoint not verified')
-                # Refuse to resume too far from the remaining reference.
-                if (retries or resumed) and min(distance(current,p) for p in reference) > args.recovery_max_offset:
-                    raise RuntimeError(f'{terminal.id}: recovery pose too far from remaining reference')
+                # Check the remaining reference before resuming.
+                if retries or resumed:
+                    offset = min(distance(current, p) for p in reference)
+                    reason = recovery_offset_failure_reason(
+                        offset,
+                        recovery_max_offset,
+                    )
+                    if reason is not None:
+                        raise RuntimeError(f'{terminal.id}: {reason}')
                 path = make_path(nav,reference)
                 segment_pub.publish(path)
                 nav.get_logger().info(
@@ -219,10 +241,12 @@ def execute_mission(nav, gate, motion, manager, events, guard, filtered,
                 # Also handle a failure before passing the next waypoint.
                 if try_skip(pending()[0]):
                     continue
-                if retries >= args.recovery_attempts:
-                    raise RuntimeError(
-                        f'{terminal.id}: recovery attempts exhausted'
-                    )
+                reason = recovery_attempt_failure_reason(
+                    retries,
+                    recovery_attempts,
+                )
+                if reason is not None:
+                    raise RuntimeError(f'{terminal.id}: {reason}')
                 retries += 1
                 events.send(
                     'retrying',

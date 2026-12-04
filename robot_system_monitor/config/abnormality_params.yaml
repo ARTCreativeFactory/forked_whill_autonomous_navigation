@@ -1,0 +1,94 @@
+navigation_safety_controller:
+  ros__parameters:
+    # Localization
+    localization_stop_timeout_sec: 5.0
+    localization_warning_age_sec: 3.0
+    stop_on_localization_warning: false
+
+    # Odometry
+    odom_timeout_sec: 5.0
+    odometry_warning_age_sec: 3.0
+    stop_on_odometry_warning: false
+
+    # IMU and wheel odometry
+    imu_timeout_sec: 0.2
+    wheel_odom_timeout_sec: 0.2
+    wheel_diagnostic_timeout_sec: 0.3
+    filtered_imu_timeout_sec: 0.2
+
+    # Obstacle detection
+    urg_diagnostic_timeout_sec: 1.5
+    obstacle_timeout_sec: 5.0
+    obstacle_warning_age_sec: 3.0
+    stop_on_obstacle_warning: false
+
+    # Costmap
+    costmap_timeout_sec: 5.0
+    costmap_warning_age_sec: 0.65
+    stop_on_costmap_warning: false
+
+    # WHILL
+    whill_state_timeout_sec: 0.2
+
+    # Localization bridge
+    allow_ekf_localization_bridge: false
+    bridge_odom_max_gap_sec: 0.2
+    bridge_tf_timeout_sec: 0.5
+    bridge_max_age_sec: 0.0
+    bridge_max_distance_m: 0.0
+    bridge_max_rotation_rad: 0.0
+    bridge_max_xy_std_m: 0.0
+    bridge_max_yaw_std_rad: 0.0
+
+
+system_health_monitor:
+  ros__parameters:
+    localization_warning_age_sec: 0.6
+    diagnostic_receive_timeout_sec: 1.5
+    velocity_command_warning_timeout_sec: 1.5
+    velocity_manager_status_timeout_sec: 1.5
+    unsupported_velocity_axis_tolerance: 0.000001
+
+
+waypoint_route_runner:
+  ros__parameters:
+    # Health
+    startup_health_timeout_sec: 10.0
+    safety_heartbeat_timeout_sec: 0.5
+    odom_timeout_sec: 5.0
+    whill_state_timeout_sec: 0.2
+
+    # Route tracking [m]
+    progress_max_offset_m: 1.0
+    progress_max_jump_m: 0.5
+
+    # Route recovery
+    recovery_attempts: 10
+    max_consecutive_skips: 30
+    recovery_max_offset_m: 5.0
+
+    # Stop confirmation
+    stop_stable_time_sec: 0.5
+    stop_confirmation_timeout_sec: 5.0
+    stop_linear_speed_threshold_mps: 0.02
+    stop_angular_speed_threshold_radps: 0.05
+    stop_motor_speed_threshold_kmh: 0.072
+    resume_ready_stable_time_sec: 0.5
+
+    # TF and costmap
+    control_point_tf_timeout_sec: 3.0
+    recovery_pose_tf_timeout_sec: 3.0
+    recovery_costmap_timeout_sec: 3.0
+    recovery_snapshot_timeout_sec: 3.0
+
+    # Communication
+    cancel_confirmation_timeout_sec: 5.0
+    manager_response_timeout_sec: 0.5
+
+
+velocity_command_manager:
+  ros__parameters:
+    command_timeout_sec: 0.4
+    safety_timeout_sec: 0.5
+    route_timeout_sec: 1.0
+    unsupported_velocity_axis_tolerance: 0.000001

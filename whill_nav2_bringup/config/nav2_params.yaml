@@ -24,7 +24,7 @@ controller_server:
       plugin: "nav2_controller::PoseProgressChecker"
       required_movement_radius: 0.20
       required_movement_angle: 0.26
-      movement_time_allowance: 20.0
+      movement_time_allowance: 60.0
 
     goal_checker:
       plugin: "nav2_controller::PositionGoalChecker"
@@ -36,9 +36,9 @@ controller_server:
       motion_model: "DiffDrive"
       time_steps: 56
       model_dt: 0.10
-      batch_size: 1000
+      batch_size: 400
       iteration_count: 1
-      vx_max: 0.50
+      vx_max: 1.50
       vx_min: -0.15
       vy_max: 0.0
       wz_max: 0.5
@@ -271,10 +271,10 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
-    max_velocity: [0.50, 0.0, 0.5]
+    max_velocity: [1.50, 0.0, 0.5]
     min_velocity: [-0.15, 0.0, -0.5]
-    max_accel: [0.3, 0.0, 0.5]
-    max_decel: [-0.3, 0.0, -0.5]
+    max_accel: [1.0, 0.0, 0.5]
+    max_decel: [-1.0, 0.0, -0.5]
     odom_topic: /odom_nav
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

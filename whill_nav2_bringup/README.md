@@ -56,3 +56,15 @@ ros2 run nav2_waypoint_tools waypoint_route_runner.py \
   --initial-speed-limit 0.25 \
   --max-goal-time 600.0
 ```
+
+## 安全状態の確認
+
+```bash
+ros2 topic echo /navigation/safety_status --once
+```
+
+## 安全停止後の走行再開
+
+```bash
+ros2 service call /navigation/resume std_srvs/srv/Trigger '{}'
+```

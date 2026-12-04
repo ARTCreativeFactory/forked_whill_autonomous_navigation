@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-
 import json
 import math
 import time
-
 import rclpy
 from geometry_msgs.msg import Twist
 from std_msgs.msg import String
@@ -12,6 +10,15 @@ from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import SetParametersResult
 from std_srvs.srv import Trigger
 from robot_system_monitor.safety_client import SafetyClient
+from robot_system_monitor.timing_parameters import declare_required_float
+from robot_system_monitor.abnormality_detection import (
+    velocity_command_failure_reason,
+    velocity_command_is_valid,
+    speed_limit_is_valid,
+    route_session_is_valid,
+    route_session_failure_reason,
+    motion_is_inhibited,
+)
 
 
 class VelocityCommandManager(Node):
@@ -21,23 +28,24 @@ class VelocityCommandManager(Node):
 
         self.declare_parameter('input_topic', '/cmd_vel')
         self.declare_parameter('output_topic', '/whill/controller/cmd_vel')
-        self.declare_parameter('command_timeout_sec', 0.4)
-        self.declare_parameter('safety_timeout_sec', 0.5)
+        self.timeout = declare_required_float(self, 'command_timeout_sec')
+        self.safety_timeout = declare_required_float(self, 'safety_timeout_sec')
+        self.route_timeout = declare_required_float(self, 'route_timeout_sec')
+        self.axis_tolerance = declare_required_float(self, 'unsupported_velocity_axis_tolerance', allow_zero=True)
         self.declare_parameter('publish_frequency', 20.0)
         self.declare_parameter('max_forward_speed', 0.25)
         self.declare_parameter('max_reverse_speed', 0.15)
         self.declare_parameter('max_angular_speed', 0.5)
-        self.declare_parameter('route_speed_limit', float(self.get_parameter('max_forward_speed').value))
+        self.declare_parameter(
+            'route_speed_limit',
+            float(self.get_parameter('max_forward_speed').value),
+        )
         self.declare_parameter('route_hold', True)
         self.declare_parameter('require_route_control', True)
-        self.declare_parameter('route_timeout_sec', 1.0)
         self.declare_parameter('route_session', '')
         self.declare_parameter('route_sequence', -1)
-
         input_topic = self.get_parameter('input_topic').value
         output_topic = self.get_parameter('output_topic').value
-
-        self.timeout = float(self.get_parameter('command_timeout_sec').value)
         frequency = float(self.get_parameter('publish_frequency').value)
         self.max_forward = float(self.get_parameter('max_forward_speed').value)
         self.max_reverse = float(self.get_parameter('max_reverse_speed').value)
@@ -57,19 +65,13 @@ class VelocityCommandManager(Node):
             raise ValueError('Invalid watchdog configuration')
 
         route_limit = self.get_parameter('route_speed_limit').value
-        if (type(route_limit) is not float
-                or not math.isfinite(route_limit)
-                or not 0.0 < route_limit <= self.max_forward):
+        if not speed_limit_is_valid(route_limit, self.max_forward):
             raise ValueError('Invalid initial route speed limit')
 
         self.last_received = None
         self.last_command = None
 
         self.require_route_control = self.get_parameter('require_route_control').value
-        self.route_timeout = float(self.get_parameter('route_timeout_sec').value)
-
-        if not math.isfinite(self.route_timeout) or self.route_timeout <= 0.0:
-            raise ValueError('Invalid route timeout')
 
         if (self.get_parameter('route_session').value != ''
                 or self.get_parameter('route_sequence').value != -1):
@@ -92,7 +94,7 @@ class VelocityCommandManager(Node):
             10,
         )
         # All modes use the centrally evaluated safety heartbeat.
-        self.safety = SafetyClient(self, float(self.get_parameter('safety_timeout_sec').value))
+        self.safety = SafetyClient(self, self.safety_timeout)
         self.safety_ack_service = self.create_service(
             Trigger, '/velocity_command_manager/acknowledge_safety', self.on_safety_ack)
         if not self.get_parameter('route_hold').value:
@@ -112,52 +114,26 @@ class VelocityCommandManager(Node):
     def route_control_valid(self, now=None):
         if not self.require_route_control:
             return True
-
-        if self.route_update is None:
-            return False
-
         now = time.monotonic() if now is None else now
-        session, sequence, received_at = self.route_update
-
-        return (
-            session == self.get_parameter('route_session').value
-            and sequence == self.get_parameter('route_sequence').value
-            and now - received_at <= self.route_timeout
+        return route_session_is_valid(
+            self.route_update,
+            self.get_parameter('route_session').value,
+            self.get_parameter('route_sequence').value,
+            now,
+            self.route_timeout,
         )
 
     def on_command(self, msg):
-        if (self.get_parameter('route_hold').value
-                or not self.route_control_valid()):
+        if self.get_parameter('route_hold').value or not self.route_control_valid():
             self.last_command = None
             self.last_received = None
             return
-        
-        values = [
-            msg.linear.x,
-            msg.linear.y,
-            msg.linear.z,
-            msg.angular.x,
-            msg.angular.y,
-            msg.angular.z,
-        ]
-
-        if not all(math.isfinite(v) for v in values):
+        reason = velocity_command_failure_reason(msg, self.axis_tolerance)
+        if reason is not None:
             self.last_command = None
             self.last_received = None
             return
-
-        if any(abs(v) > 1e-6 for v in [
-            msg.linear.y,
-            msg.linear.z,
-            msg.angular.x,
-            msg.angular.y,
-        ]):
-            self.last_command = None
-            self.last_received = None
-            return
-
         command = Twist()
-
         command.linear.x = min(
             self.max_forward,
             max(-self.max_reverse, msg.linear.x),
@@ -166,7 +142,6 @@ class VelocityCommandManager(Node):
             self.max_angular,
             max(-self.max_angular, msg.angular.z),
         )
-
         self.last_command = command
         self.last_received = time.monotonic()
 
@@ -191,40 +166,39 @@ class VelocityCommandManager(Node):
         now = time.monotonic()
     
         localization_valid = self.safety.healthy()
-
-        command_valid = (
-            self.last_command is not None
-            and self.last_received is not None
-            and now - self.last_received <= self.timeout
+        command_valid = velocity_command_is_valid(
+            self.last_command,
+            self.last_received,
+            now,
+            self.timeout,
         )
-
         route_hold = self.get_parameter('route_hold').value
         route_limit = self.get_parameter('route_speed_limit').value
         route_valid = self.route_control_valid(now)
-
-        if route_hold or not route_valid or not localization_valid or not command_valid:
+        if motion_is_inhibited(
+                route_hold, route_valid,
+                localization_valid, command_valid):
             self.last_command = None
             self.last_received = None
             command = Twist()
             self.publisher.publish(command)
-            self.publish_status(now, route_hold, route_limit, route_valid, localization_valid, command_valid, command)
+            self.publish_status(
+                now, route_hold, route_limit,
+                route_valid, localization_valid,
+                command_valid, command,
+            )
             return
-
         command = Twist()
-
         forward_limit = min(self.max_forward, route_limit)
         reverse_limit = min(self.max_reverse, route_limit)
-
         command.linear.x = min(
             forward_limit,
             max(-reverse_limit, self.last_command.linear.x),
         )
-
         command.angular.z = min(
             self.max_angular,
             max(-self.max_angular, self.last_command.angular.z),
         )
-
         self.publisher.publish(command)
         self.publish_status(now, route_hold, route_limit, route_valid, localization_valid, command_valid, command)
 
@@ -238,8 +212,10 @@ class VelocityCommandManager(Node):
                     'safety_latched': bool(self.safety and self.safety.latched),
                     'route_session': self.get_parameter('route_session').value,
                     'route_sequence': self.get_parameter('route_sequence').value,
-                    'command_valid': command_valid, 'inhibited': hold or not route_valid or not localization_valid or not command_valid,
-                    'forward_limit_mps': min(self.max_forward, limit), 'reverse_limit_mps': min(self.max_reverse, limit),
+                    'command_valid': command_valid,
+                    'inhibited': motion_is_inhibited(hold, route_valid, localization_valid, command_valid),
+                    'forward_limit_mps': min(self.max_forward, limit),
+                    'reverse_limit_mps': min(self.max_reverse, limit),
                     'output_linear_mps': command.linear.x, 'output_angular_rps': command.angular.z}
             self.status_publisher.publish(String(data=json.dumps(data, allow_nan=False)))
         except Exception as error:
@@ -269,9 +245,7 @@ class VelocityCommandManager(Node):
 
         if 'route_speed_limit' in updates:
             value = updates['route_speed_limit']
-            if (type(value) is not float
-                    or not math.isfinite(value)
-                    or not 0.0 < value <= self.max_forward):
+            if not speed_limit_is_valid(value, self.max_forward):
                 return reject('Invalid route speed limit')
 
         if 'route_hold' in updates and type(updates['route_hold']) is not bool:
@@ -308,13 +282,9 @@ class VelocityCommandManager(Node):
         sequence = updates['route_sequence']
         hold = updates['route_hold']
         now = time.monotonic()
-
-        if not isinstance(session, str) or not session or len(session) > 64:
-            return reject('Invalid route session')
-
-        if type(sequence) is not int or sequence < 0:
-            return reject('Invalid route sequence')
-
+        reason = route_session_failure_reason(session, sequence)
+        if reason is not None:
+            return reject(reason)
         current_session = self.get_parameter('route_session').value
         current_sequence = self.get_parameter('route_sequence').value
 

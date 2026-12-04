@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Validate a saved waypoint route; issue Nav2 actions only with --execute.
-
-Ordered intermediate visits; stop/yaw/final points terminate FollowPath.
-No forced motion on load.
-"""
 import os
 import select
 import termios
@@ -18,7 +13,8 @@ import sys
 import time
 import rclpy
 from rclpy.utilities import remove_ros_args
-from route_timing import declare_route_timing, timing
+from ament_index_python.packages import get_package_share_directory
+from route_timing import declare_route_timing, timing, route_limit
 from action_msgs.msg import GoalStatus
 from std_msgs.msg import String
 from navigation_client import RouteNavigator
@@ -63,7 +59,6 @@ class WaypointEventPublisher:
     def set_phase(self, phase, waypoint_id=None):
         try:
             self.progress.set_phase(phase, waypoint_id)
-            self.publish_status()
         except Exception as error:
             self.node.get_logger().warning(f'Route telemetry unavailable: {error}', throttle_duration_sec=5.0)
 
@@ -243,7 +238,7 @@ def wait_for_safety_resume(nav, gate, motion, watchdog, events, reason, timeout=
     from std_srvs.srv import Trigger
     watchdog.set_hold(True)
     if not nav.cancel_and_confirm():
-        raise RuntimeError('Safety pause: action cancellation not confirmed')
+        raise RuntimeError(f'Safety pause: action cancellation not confirmed; trigger={reason}')
     motion.reset_stop_confirmation()
     events.set_phase('safe_hold')
     nav.get_logger().warning(f'SAFE HOLD: {reason}; resume service requires healthy inputs and confirmed stop')
@@ -376,13 +371,11 @@ def parse_args():
     parser.add_argument('--route', type=Path, required=True, help='Saved YAML route')
     parser.add_argument('--map-yaml', type=Path, required=True, help='Static occupancy map YAML')
     parser.add_argument('--nav2-params', type=Path, required=True, help='Nav2 parameters YAML')
+    parser.add_argument('--abnormality-params', type=Path, default=None, help='Unified abnormality parameters YAML')
     parser.add_argument('--clearance', type=float, default=0.05, help='Additional robot footprint clearance [m]')
     parser.add_argument('--path-resolution', type=float, default=0.10, help='Reference path interpolation interval [m]')
     parser.add_argument('--enable-route-recovery', action='store_true', help='Retry and skip blocked optional goals with MPPI only')
     parser.add_argument('--recovery-wait', type=float, default=5.0, help='Wait between obstacle checks [s]')
-    parser.add_argument('--recovery-attempts', type=int, default=2, help='Maximum recovery attempts per target')
-    parser.add_argument('--max-consecutive-skips', type=int, default=3)
-    parser.add_argument('--recovery-max-offset', type=float, default=0.50, help='Maximum live pose offset from saved reference [m]')
     parser.add_argument('--execute', action='store_true', help='Actually send navigation or FollowPath and Spin goals')
     parser.add_argument('--initial-speed-limit', type=float, default=0.25, help='Initial route speed limit [m/s]')
     parser.add_argument('--control-point-tolerance', type=float, default=0.25, help='Position tolerance for attributed waypoints [m]')
@@ -405,12 +398,9 @@ def parse_args():
         parser.error('Invalid yaw tolerance')
     if args.enable_route_recovery and not args.execute:
         parser.error('Recovery requires execution with --execute')
-    if (not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60
-            or not 1 <= args.recovery_attempts <= 5 or not 0 <= args.max_consecutive_skips <= 10
-            or not math.isfinite(args.recovery_max_offset) or not 0 < args.recovery_max_offset <= 0.50):
-        parser.error('Invalid recovery bounds')
-    if (not math.isfinite(args.initial_speed_limit)
-            or args.initial_speed_limit <= 0.0):
+    if not math.isfinite(args.recovery_wait) or not 0.5 <= args.recovery_wait <= 60:
+        parser.error('Invalid recovery wait')
+    if (not math.isfinite(args.initial_speed_limit) or args.initial_speed_limit <= 0.0):
         parser.error('Invalid initial speed limit')
     if (not math.isfinite(args.control_point_tolerance)
             or args.control_point_tolerance <= 0.0):
@@ -418,6 +408,29 @@ def parse_args():
     if args.ekf_3d and args.localization_mode != 'ekf':
         parser.error('--ekf-3d requires --localization-mode ekf')
     return args
+
+
+def runner_ros_args(args):
+    runner_params = Path(
+        get_package_share_directory('nav2_waypoint_tools')
+    ) / 'config' / 'waypoint_route_runner.yaml'
+    abnormality_params = args.abnormality_params
+    if abnormality_params is None:
+        abnormality_params = Path(
+            get_package_share_directory('robot_system_monitor')
+        ) / 'config' / 'abnormality_params.yaml'
+    abnormality_params = abnormality_params.expanduser().resolve()
+    for path in (runner_params, abnormality_params):
+        if not path.is_file():
+            raise FileNotFoundError(f'Parameter file not found: {path}')
+    return [
+        sys.argv[0],
+        '--ros-args',
+        '--params-file', str(runner_params),
+        '--params-file', str(abnormality_params),
+        '--',
+        *sys.argv[1:],
+    ]
 
 
 def main():
@@ -461,7 +474,7 @@ def main():
     for w in route.waypoints:
         if (w.speed_limit_mps is not None and w.speed_limit_mps > max_speed):
             raise RuntimeError(f'{w.id}: speed exceeds MPPI limit')
-    rclpy.init()
+    rclpy.init(args=runner_ros_args(args))
     nav = RouteNavigator(node_name='waypoint_route_runner')
     try:
         declare_route_timing(nav)
@@ -492,17 +505,14 @@ def main():
             publish_nav2_limit=True,
         )
         watchdog.start()
-        motor_speed_threshold_kmh = float(
-            nav.declare_parameter(
-                'stop_motor_speed_threshold_kmh', 0.072
-            ).value
-        )
         motion = WhillRouteMotionMonitor(
             nav,
             timeout=timing(nav, 'odom_timeout_sec'),
+            linear_threshold=route_limit(nav, 'stop_linear_speed_threshold_mps'),
+            angular_threshold=route_limit(nav, 'stop_angular_speed_threshold_radps'),
             stable_time=timing(nav, 'stop_stable_time_sec'),
             whill_timeout=timing(nav, 'whill_state_timeout_sec'),
-            motor_speed_threshold_kmh=motor_speed_threshold_kmh,
+            motor_speed_threshold_kmh=route_limit(nav, 'stop_motor_speed_threshold_kmh'),
         )
         gate = RouteSafetyGate(safety, motion, watchdog)
         events.progress.speed_limit = args.initial_speed_limit

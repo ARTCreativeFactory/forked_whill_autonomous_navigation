@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from bisect import bisect_left, bisect_right
 import math
-
 from reference_path import reference_segment
+from robot_system_monitor.abnormality_detection import progress_pose_failure_reason, pose_jump_failure_reason, reference_offset_failure_reason
 
 
 def distance(a, b):
@@ -102,11 +102,13 @@ class Progress:
         self.arc, self.previous, self.cursor = 0.0, None, 0
 
     def update(self, pose):
-        if not all(math.isfinite(v) for v in pose):
-            raise RuntimeError('Invalid progress pose')
-        travel = 0.0 if self.previous is None else distance(pose,self.previous)
-        if travel > self.max_jump:
-            raise RuntimeError(f'Progress pose jump: {travel:.3f} m')
+        reason = progress_pose_failure_reason(pose)
+        if reason is not None:
+            raise RuntimeError(reason)
+        travel = 0.0 if self.previous is None else distance(pose, self.previous)
+        reason = pose_jump_failure_reason(travel, self.max_jump)
+        if reason is not None:
+            raise RuntimeError(reason)
         self.previous = pose
         lo = max(0.0,self.arc-self.tolerance)
         hi = min(self.arcs[-1],self.arc+travel+min(0.10,self.tolerance))
@@ -129,8 +131,9 @@ class Progress:
         if not candidates:
             candidates = [(distance(pose,self.points[0]),0.0)]
         error, arc = min(candidates)
-        if error > self.max_offset:
-            raise RuntimeError(f'Progress off reference: {error:.3f} m')
+        reason = reference_offset_failure_reason(error, self.max_offset)
+        if reason is not None:
+            raise RuntimeError(reason)
         # With a stationary sample, do not advance an unconfirmed projection.
         if travel > 1e-6 or self.arc == 0.0:
             self.arc = max(self.arc,arc)
