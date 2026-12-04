@@ -2,12 +2,12 @@ navigation_safety_controller:
   ros__parameters:
     # Localization
     localization_stop_timeout_sec: 5.0
-    localization_warning_age_sec: 0.6
+    localization_warning_age_sec: 3.0
     stop_on_localization_warning: false
 
     # Odometry
     odom_timeout_sec: 5.0
-    odometry_warning_age_sec: 0.35
+    odometry_warning_age_sec: 3.0
     stop_on_odometry_warning: false
 
     # IMU and wheel odometry
@@ -76,7 +76,7 @@ waypoint_route_runner:
     resume_ready_stable_time_sec: 0.5
 
     # TF and costmap
-    control_point_tf_timeout_sec: 0.5
+    control_point_tf_timeout_sec: 3.0
     recovery_pose_tf_timeout_sec: 3.0
     recovery_costmap_timeout_sec: 3.0
     recovery_snapshot_timeout_sec: 3.0
