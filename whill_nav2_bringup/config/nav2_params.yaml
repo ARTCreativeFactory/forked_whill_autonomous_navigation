@@ -122,6 +122,8 @@ local_costmap:
         - urg_front_layer
         - urg_left_layer
         - urg_right_layer
+        - semantic_segmentation_layer
+        - crossing_gate_layer
         - inflation_layer
 
       static_layer:
@@ -233,6 +235,58 @@ local_costmap:
           observation_persistence: 0.0
           clear_after_reading: true
           filter: "none"
+
+      # Dynamic traversability from the RealSense organized semantic cloud.
+      # CrossingGateLayer uses the surveyed Waypoint-map polygons.
+      semantic_segmentation_layer:
+        plugin: "semantic_segmentation_layer::SemanticSegmentationLayer"
+        enabled: false
+        combination_method: 1
+        observation_sources: camera
+        camera:
+          segmentation_topic: /segmentation/mask
+          confidence_topic: /segmentation/confidence
+          labels_topic: /segmentation/label_info
+          pointcloud_topic: /segmentation/points
+          observation_persistence: 0.0
+          expected_update_rate: 0.0
+          min_obstacle_distance: 0.3
+          max_obstacle_distance: 5.0
+          tile_map_decay_time: 2.0
+          visualize_tile_map: false
+          use_cost_selection: true
+          class_types: [traversable, roadway, unknown]
+          traversable:
+            classes: [sidewalk, shoulder, crosswalk]
+            base_cost: 0
+            max_cost: 0
+            mark_confidence: 0
+            samples_to_max_cost: 0
+            dominant_priority: false
+          roadway:
+            classes: [roadway]
+            base_cost: 200
+            max_cost: 200
+            mark_confidence: 0
+            samples_to_max_cost: 0
+            dominant_priority: true
+          unknown:
+            classes: [unknown]
+            base_cost: 254
+            max_cost: 254
+            mark_confidence: 0
+            samples_to_max_cost: 0
+            dominant_priority: true
+
+      crossing_gate_layer:
+        plugin: "realsense_navigation/CrossingGateLayer"
+        enabled: true
+        crossings_file: /home/selab/data/tsukuba/map/crossings.yaml
+        map_version: tsukuba-map-v1
+        polygon_frame: map
+        event_topic: /navigation/waypoint_event
+        minimum_polygon_area: 0.01
+        safety_margin_m: 0.0
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"

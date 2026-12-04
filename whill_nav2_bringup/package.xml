@@ -42,6 +42,8 @@
   <!-- Navigation -->
   <exec_depend>nav2_common</exec_depend>
   <exec_depend>spatio_temporal_voxel_layer</exec_depend>
+  <exec_depend>semantic_costmap_layer</exec_depend>
+  <exec_depend>semantic_segmentation_layer</exec_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_mppi_controller</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
